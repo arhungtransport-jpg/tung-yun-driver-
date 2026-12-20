@@ -555,7 +555,12 @@ function switchMode(mode) {
   document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
   document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
   document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin");
-
+const isAdmin = currentUser && currentUser.role === "admin";
+document.getElementById("tabAdd").classList.toggle("hidden", !isAdmin);
+if (mode === "add" && !isAdmin) {
+  document.getElementById("viewAdd").classList.add("hidden");
+  mode = "today";
+}
   if (mode === "today") {
     const today = hkDateKey();
     document.getElementById("filterDate").value = today;
@@ -668,6 +673,7 @@ function renderOrders() {
 }
 
 function createOrder() {
+  if (!currentUser || currentUser.role !== "admin") return;
   const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
   const date = document.getElementById("oDate").value || hkDateKey();
   const store = document.getElementById("oStore").value.trim() || "未填分店";
