@@ -296,7 +296,42 @@
     filterSel.innerHTML = `<option value="ALL">全部司機</option>` + driverOpts;
     importSel.innerHTML = driverOpts || `<option value="阿明">阿明</option>`;
   }
+const SESSION_KEY = "ty_session_v1";
+const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
+function saveSession(user) {
+  const record = { id: user.id, name: user.name, role: user.role, savedAt: Date.now() };
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(record)); } catch (_) {}
+}
+
+function loadSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+      currentUser = user;
+  saveSession(user);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || !data.savedAt || Date.now() - data.savedAt > SESSION_TTL_MS) {
+      localStorage.removeItem(SESSION_KEY);
+      return null;
+    }
+    return data;
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearSession() {
+  try { localStorage.removeItem(SESSION_KEY); } catch (_) {}
+}
+
+function restoreSessionOnBoot() {
+  const saved = loadSession();
+  if (!saved) return false;
+  currentUser = saved;
+  showAppForUser(saved); // 換成你現有顯示主畫面嘅函式名
+  return true;
+}
   function login() {
     const uid = document.getElementById("loginDriver").value;
     const pin = document.getElementById("loginPin").value.trim();
