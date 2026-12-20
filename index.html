@@ -147,15 +147,22 @@
         <button onclick="importWhatsApp()">匯入並自動去重</button>
 
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
-        <h3 style="margin:0 0 6px;">帳號與 PIN 管理</h3>
+        <h3 style="margin:0 0 6px;">帳戶與 PIN 管理</h3>
         <div id="pinManageList"></div>
         <button class="ok" onclick="savePins()">儲存 PIN 並同步雲端</button>
+
+        <div class="row" style="margin-top:12px;">
+          <div><label>新增司機姓名</label><input id="newDriverName" placeholder="例如 阿華" /></div>
+          <div><label>司機 PIN</label><input id="newDriverPin" type="text" inputmode="numeric" maxlength="8" placeholder="例如 4444" /></div>
+        </div>
+        <button class="sec" onclick="addDriver()">新增司機</button>
 
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
         <button class="sec" onclick="exportCsv21()">匯出 21 欄 CSV</button>
       </div>
 
-      <div class="card">
+      <!-- 系統紀錄（只限管理員顯示） -->
+      <div id="logCard" class="card hidden">
         <h4 style="margin:0 0 6px;">系統紀錄</h4>
         <div id="logBox" class="log">初始化中...</div>
       </div>
@@ -241,6 +248,12 @@
       });
     }
 
+    function syncLogVisibility() {
+      const isAdmin = Boolean(currentUser && currentUser.role === "admin");
+      const logCard = document.getElementById("logCard");
+      if (logCard) logCard.classList.toggle("hidden", !isAdmin);
+    }
+
     async function pushCloud() {
       saveLocal();
       try {
@@ -290,22 +303,59 @@
         if (prev && state.users.some(u => u.id === prev)) loginSel.value = prev;
       }
       if (drvSel) {
-        drvSel.innerHTML = state.users
-          .filter(u => u.role === "driver")
-          .map(u => `<option value="${u.id}">${u.name}</option>`)
-          .join("");
+        const prevDrv = drvSel.value;
+        const drivers = state.users.filter(u => u.role === "driver");
+        drvSel.innerHTML = drivers.map(u => `<option value="${u.id}">${u.name}</option>`).join("");
+        if (prevDrv && drivers.some(u => u.id === prevDrv)) drvSel.value = prevDrv;
       }
     }
 
     function renderPinManager() {
       const box = document.getElementById("pinManageList");
       if (!box) return;
-      box.innerHTML = state.users.map(u => `
-        <div class="pin-row">
-          <div style="flex:1;min-width:120px;"><strong>${u.name}</strong> <span class="muted">(${u.role === "admin" ? "管理員" : "司機"})</span></div>
-          <input type="text" inputmode="numeric" maxlength="8" data-pin-id="${u.id}" value="${escapeAttr(String(u.pin || ""))}" />
-        </div>
-      `).join("");
+      box.innerHTML = state.users.map(u => {
+        const delBtn = u.role === "driver"
+          ? `<button type="button" class="err sm" onclick="removeDriver('${escapeAttr(u.id)}')">移除</button>`
+          : "";
+        return `
+          <div class="pin-row">
+            <div style="flex:1;min-width:120px;"><strong>${u.name}</strong> <span class="muted">(${u.role === "admin" ? "管理員" : "司機"})</span></div>
+            <input type="text" inputmode="numeric" maxlength="8" data-pin-id="${u.id}" value="${escapeAttr(String(u.pin || ""))}" />
+            ${delBtn}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function addDriver() {
+      if (!currentUser || currentUser.role !== "admin") return;
+      const name = (document.getElementById("newDriverName")?.value || "").trim();
+      const pin = (document.getElementById("newDriverPin")?.value || "").trim();
+      if (!name || !/^\d{4,8}$/.test(pin)) {
+        alert("請輸入司機姓名及 4 至 8 位數字 PIN");
+        return;
+      }
+      const id = "drv_" + Date.now().toString(36);
+      state.users.push({ id, name, role: "driver", pin });
+      document.getElementById("newDriverName").value = "";
+      document.getElementById("newDriverPin").value = "";
+      fillUsers();
+      renderPinManager();
+      pushCloud();
+      logMsg(`已新增司機 ${name}`);
+      alert(`已新增司機「${name}」`);
+    }
+
+    function removeDriver(id) {
+      if (!currentUser || currentUser.role !== "admin") return;
+      const target = state.users.find(u => u.id === id && u.role === "driver");
+      if (!target) return;
+      if (!confirm(`確定移除司機「${target.name}」？`)) return;
+      state.users = state.users.filter(u => u.id !== id);
+      fillUsers();
+      renderPinManager();
+      pushCloud();
+      logMsg(`已移除司機 ${target.name}`);
     }
 
     function savePins() {
@@ -337,6 +387,7 @@
       document.getElementById("tabAdmin").classList.toggle("hidden", u.role !== "admin");
       document.getElementById("oDate").value = hkDateKey();
       document.getElementById("filterDate").value = hkDateKey();
+      syncLogVisibility();
       renderPinManager();
       switchMode("today");
       logMsg(`${u.name} 登入成功`);
@@ -345,6 +396,7 @@
     function logout() {
       currentUser = null;
       closeSignModal();
+      syncLogVisibility();
       document.getElementById("appCard").classList.add("hidden");
       document.getElementById("loginCard").classList.remove("hidden");
     }
@@ -358,6 +410,7 @@
         if (btn) btn.className = (m === mode) ? "" : "sec";
       });
       document.getElementById("tabAdmin").classList.toggle("hidden", !isAdmin);
+      syncLogVisibility();
 
       document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
       document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
@@ -573,7 +626,7 @@
     }
 
     function escapeAttr(s) {
-      return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+      return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
     }
 
     function renderAll() {
