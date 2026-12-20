@@ -723,10 +723,6 @@ function createOrder() {
   switchMode("today");
   logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
 }
-  renderAll();
-  switchMode("today");
-  logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
-}
 
 function openSign(id) {
   const o = state.orders.find(x => x.id === id);
