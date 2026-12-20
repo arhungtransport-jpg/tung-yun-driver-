@@ -546,21 +546,50 @@ function enterApp() {
 
 function switchMode(mode) {
   currentMode = mode;
+  const isAdmin = Boolean(currentUser && currentUser.role === "admin");
+
   ["today", "orders", "add", "admin"].forEach(m => {
-    document.getElementById("tab" + m[0].toUpperCase() + m.slice(1)).classList.toggle("active", m === mode);
+    const btn = document.getElementById("tab" + m[0].toUpperCase() + m.slice(1));
+    if (btn) btn.className = (m === mode) ? "" : "sec";
   });
-  document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
-  document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
-  document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin");
+
+  const viewOrders = document.getElementById("viewOrders");
+  const viewAdd = document.getElementById("viewAdd");
+  const viewAdmin = document.getElementById("viewAdmin");
+  const statsCard = document.getElementById("statsCard");
+  const adminPanel = document.getElementById("adminAddPanel");
+  const driverPanel = document.getElementById("driverFeedPanel");
+
+  if (viewOrders) viewOrders.classList.toggle("hidden", mode !== "today" && mode !== "orders");
+  if (viewAdd) viewAdd.classList.toggle("hidden", mode !== "add");
+  if (viewAdmin) viewAdmin.classList.toggle("hidden", mode !== "admin" || !isAdmin);
+  if (statsCard) statsCard.classList.toggle("hidden", mode === "add" || mode === "admin");
+
+  if (mode === "add") {
+    if (adminPanel) adminPanel.classList.toggle("hidden", !isAdmin);
+    if (driverPanel) driverPanel.classList.toggle("hidden", isAdmin);
+    if (!isAdmin && typeof renderDriverNewOrders === "function") {
+      renderDriverNewOrders();
+    } else if (isAdmin && typeof previewCalc === "function") {
+      previewCalc();
+    }
+  } else {
+    if (adminPanel) adminPanel.classList.add("hidden");
+    if (driverPanel) driverPanel.classList.add("hidden");
+  }
 
   if (mode === "today") {
     const today = hkDateKey();
-    document.getElementById("filterDate").value = today;
-    document.getElementById("statDate").value = today;
-    setStatMode("day");
+    const filterDate = document.getElementById("filterDate");
+    const statDate = document.getElementById("statDate");
+    if (filterDate) filterDate.value = today;
+    if (statDate) statDate.value = today;
+    if (typeof setStatMode === "function") setStatMode("day");
   } else if (mode === "orders") {
-    document.getElementById("filterDate").value = "";
+    const filterDate = document.getElementById("filterDate");
+    if (filterDate) filterDate.value = "";
   }
+
   renderAll();
 }
 
