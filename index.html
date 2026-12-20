@@ -307,8 +307,6 @@ function saveSession(user) {
 function loadSession() {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
-      currentUser = user;
-  saveSession(user);
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!data || !data.savedAt || Date.now() - data.savedAt > SESSION_TTL_MS) {
