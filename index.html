@@ -589,5 +589,134 @@ function restoreSessionOnBoot() {
   populateSelects();
   syncFromCloud();
 </script>
+  <script>
+(function () {
+  const KEY = "ty_session_v1";
+  const TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+  function readSavedSession() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || !s.savedAt || Date.now() - s.savedAt > TTL_MS) {
+        localStorage.removeItem(KEY);
+        return null;
+      }
+      return s;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeSavedSession(user) {
+    if (!user) return;
+    const payload = {
+      id: user.id || user.uid || user.name || "",
+      name: user.name || user.id || "",
+      role: user.role || (user.isAdmin ? "admin" : "driver"),
+      savedAt: Date.now()
+    };
+    try {
+      localStorage.setItem(KEY, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function clearSavedSession() {
+    try {
+      localStorage.removeItem(KEY);
+    } catch (_) {}
+  }
+
+  function findUserFromState(saved) {
+    const users =
+      (typeof state !== "undefined" && state && state.users) ||
+      window.users ||
+      null;
+    if (!users || !saved) return saved;
+    if (Array.isArray(users)) {
+      return (
+        users.find((u) => u && (u.id === saved.id || u.name === saved.name)) ||
+        saved
+      );
+    }
+    return users[saved.id] || users[saved.name] || saved;
+  }
+
+  function applyLoggedInUI(user) {
+    if (!user) return;
+    try { window.currentUser = user; } catch (_) {}
+    try { if (typeof currentUser !== "undefined") currentUser = user; } catch (_) {}
+
+    // 常見登入框／主畫面切換（兼容唔同命名）
+    const loginIds = ["loginBox", "loginCard", "loginPanel", "loginSection", "authBox"];
+    const appIds = ["appBox", "mainBox", "panelBox", "dashboardBox", "driverApp"];
+
+    loginIds.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = "none";
+    });
+    appIds.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = "";
+    });
+
+    if (typeof showAppForUser === "function") {
+      try { showAppForUser(user); } catch (_) {}
+    }
+    if (typeof populateSelects === "function") {
+      try { populateSelects(); } catch (_) {}
+    }
+    if (typeof renderAll === "function") {
+      try { renderAll(); } catch (_) {}
+    }
+  }
+
+  // 包住原本 login()：登入成功後自動寫入 session
+  if (typeof window.login === "function" && !window.login.__tyWrapped) {
+    const origLogin = window.login;
+    window.login = function (...args) {
+      const res = origLogin.apply(this, args);
+      const u =
+        (typeof currentUser !== "undefined" && currentUser) ||
+        window.currentUser ||
+        null;
+      if (u) writeSavedSession(u);
+      return res;
+    };
+    window.login.__tyWrapped = true;
+  }
+
+  // 包住原本 logout()：只有主動登出先清 session
+  if (typeof window.logout === "function" && !window.logout.__tyWrapped) {
+    const origLogout = window.logout;
+    window.logout = function (...args) {
+      clearSavedSession();
+      return origLogout.apply(this, args);
+    };
+    window.logout.__tyWrapped = true;
+  }
+
+  function bootRestore(attempt) {
+    const saved = readSavedSession();
+    if (!saved) return;
+    const user = findUserFromState(saved);
+    applyLoggedInUI(user);
+
+    // 等 Firebase / state 載入完再補刷一次，避免啱啱開頁未有 users 名單
+    if (attempt < 3) {
+      setTimeout(() => bootRestore(attempt + 1), 800);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => bootRestore(0));
+  } else {
+    bootRestore(0);
+  }
+
+  window.addEventListener("online", () => bootRestore(3));
+})();
+</script>
 </body>
 </html>
