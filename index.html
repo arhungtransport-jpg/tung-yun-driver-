@@ -211,27 +211,38 @@
       <div id="orderList"></div>
     </div>
 
-    <!-- 新增訂單 -->
+    <!-- 新增訂單分頁：管理員填表開單；司機看即時新增單 -->
     <div id="viewAdd" class="card hidden">
-      <h3 style="margin:0 0 6px;">新增派單</h3>
-      <div class="row">
-        <div><label>單號</label><input id="oCode" placeholder="例如 TY-101" /></div>
-        <div><label>日期</label><input id="oDate" type="date" /></div>
+      <div id="adminAddPanel" class="hidden">
+        <h3 style="margin:0 0 6px;">新增派單</h3>
+        <div class="row">
+          <div><label>單號</label><input id="oCode" placeholder="例如 TY-101" /></div>
+          <div><label>日期</label><input id="oDate" type="date" /></div>
+        </div>
+        <div class="row">
+          <div><label>客戶／分店</label><input id="oStore" placeholder="例如 百佳 荃灣店" /></div>
+          <div><label>負責司機</label><select id="oDriver"></select></div>
+        </div>
+        <div class="row">
+          <div><label>件數／紮數</label><input id="oQty" type="number" min="1" value="10" oninput="previewCalc()" /></div>
+          <div><label>隧道費 ($)</label><input id="oTunnel" type="number" min="0" value="0" oninput="previewCalc()" /></div>
+        </div>
+        <div class="row">
+          <div><label>停車場費 ($)</label><input id="oParking" type="number" min="0" value="0" oninput="previewCalc()" /></div>
+          <div><label>其他雜費 ($)</label><input id="oOtherExp" type="number" min="0" value="0" oninput="previewCalc()" /></div>
+        </div>
+        <div id="calcPreview" class="muted" style="margin-top:8px; font-weight:700;">MOQ $200（包 10 件/紮），超出每件/紮 +$20 → 預計運費 $200 + 雜費 $0 = $200</div>
+        <button class="ok" onclick="createOrder()">建立訂單</button>
       </div>
-      <div class="row">
-        <div><label>客戶／分店</label><input id="oStore" placeholder="例如 百佳 荃灣店" /></div>
-        <div><label>負責司機</label><select id="oDriver"></select></div>
+
+      <div id="driverFeedPanel" class="hidden">
+        <div class="order-top" style="margin-bottom:8px;">
+          <h3 style="margin:0;">即時新增訂單</h3>
+          <button class="sm sec" onclick="syncNow()">重新整理</button>
+        </div>
+        <div class="muted" style="margin-bottom:10px;">顯示管理員最新派發／待簽收嘅訂單，可直接簽收。</div>
+        <div id="driverNewOrderList"></div>
       </div>
-      <div class="row">
-        <div><label>件數／紮數</label><input id="oQty" type="number" min="1" value="10" oninput="previewCalc()" /></div>
-        <div><label>隧道費 ($)</label><input id="oTunnel" type="number" min="0" value="0" oninput="previewCalc()" /></div>
-      </div>
-      <div class="row">
-        <div><label>泊車費 ($)</label><input id="oParking" type="number" min="0" value="0" oninput="previewCalc()" /></div>
-        <div><label>其他雜費 ($)</label><input id="oOtherExp" type="number" min="0" value="0" oninput="previewCalc()" /></div>
-      </div>
-      <div id="calcPreview" class="muted" style="margin-top:8px; font-weight:700;">MOQ $200（包 10 件/紮），超出每件/紮 +$20 → 預計運費 $200 + 雜費 $0 = $200</div>
-      <button class="ok" onclick="createOrder()">建立訂單</button>
     </div>
 
     <!-- 管理員工具 -->
@@ -266,14 +277,22 @@
     </div>
   </div>
 
-  <!-- 簽收內嵌卡（支援多張相片 + 額外雜費累加） -->
+  <!-- 簽收內嵌卡（支援多張相片 + 隧道/停車場額外雜費累加） -->
   <div id="signCard" class="card hidden" style="border:2px solid var(--ok);">
     <h3 style="margin:0 0 6px;">簽收確認：<span id="signTitle"></span></h3>
     <div id="signBaseExpInfo" class="muted" style="margin-bottom:6px;"></div>
     <label>簽收人／備註</label>
     <input id="signBy" placeholder="例如 陳小姐 / 已放門口" />
-    <label>簽收額外雜費 ($，會累加至開單雜費)</label>
-    <input id="signExpense" type="number" min="0" value="0" />
+    <div class="row">
+      <div>
+        <label>簽收額外隧道費 ($)</label>
+        <input id="signTunnel" type="number" min="0" value="0" />
+      </div>
+      <div>
+        <label>簽收額外停車場費 ($)</label>
+        <input id="signParking" type="number" min="0" value="0" />
+      </div>
+    </div>
     <label>簽收／泊車相片（可揀多張，自動壓縮）</label>
     <input id="signPhoto" type="file" accept="image/*" capture="environment" multiple onchange="handlePhotos(event)" />
     <div id="signPhotoList" class="photo-grid"></div>
@@ -283,7 +302,8 @@
     </div>
   </div>
 
-  <div class="card">
+  <!-- 系統紀錄：只限管理員 -->
+  <div id="logCard" class="card hidden">
     <div style="font-weight:700; margin-bottom:6px;">系統紀錄</div>
     <div id="logBox" class="log">初始化中...</div>
   </div>
@@ -315,6 +335,10 @@ let statMode = "day";
 let signingOrderId = null;
 let signingPhotos = [];
 
+function isAdmin() {
+  return currentUser?.role === "admin";
+}
+
 function hkDateKey(input) {
   const d = input ? new Date(input) : new Date();
   if (Number.isNaN(d.getTime())) return "";
@@ -343,10 +367,20 @@ function normalizeExpenses(o) {
   };
 }
 
+function normalizeSignExpenses(o) {
+  const se = o.signExpenses || {};
+  const legacy = Number(o.signExpense) || 0;
+  return {
+    tunnel: Number(se.tunnel) || 0,
+    parking: Number(se.parking) || 0,
+    legacy
+  };
+}
+
 function orderExpenseTotal(o) {
   const base = normalizeExpenses(o);
-  const signExtra = Number(o.signExpense) || 0;
-  return base.tunnel + base.parking + base.other + signExtra;
+  const sign = normalizeSignExpenses(o);
+  return base.tunnel + base.parking + base.other + sign.tunnel + sign.parking + sign.legacy;
 }
 
 function getOrderPhotos(o) {
@@ -438,476 +472,3 @@ async function syncNow() {
       saveLocal();
       logMsg("已補推離線紀錄至 Firebase");
     }
-    const res = await fetch(`${DB_URL}/${DB_ROOT}.json`, { cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const remote = await res.json();
-    if (remote && typeof remote === "object") {
-      if (Array.isArray(remote.users) && remote.users.length) state.users = remote.users;
-      if (Array.isArray(remote.orders)) state.orders = remote.orders;
-      saveLocal();
-    }
-    setNetBadge(true, "雲端已同步");
-    populateUserSelects();
-    if (currentUser) renderAll();
-  } catch (e) {
-    setNetBadge(false, "離線／雲端受限");
-    logMsg("同步提示：" + e.message);
-  }
-}
-
-async function pushCloud() {
-  saveLocal();
-  if (!navigator.onLine) {
-    state.pendingOps.push(Date.now());
-    saveLocal();
-    setNetBadge(false, "離線已排隊");
-    return;
-  }
-  try {
-    const res = await fetch(`${DB_URL}/${DB_ROOT}.json`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ users: state.users, orders: state.orders, updatedAt: Date.now() })
-    });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    setNetBadge(true, "雲端已同步");
-  } catch (e) {
-    state.pendingOps.push(Date.now());
-    saveLocal();
-    setNetBadge(false, "離線已排隊");
-    logMsg("雲端寫入暫存本機：" + e.message);
-  }
-}
-
-function populateUserSelects() {
-  const loginSel = document.getElementById("loginUser");
-  const prevLogin = loginSel.value;
-  loginSel.innerHTML = state.users.map(u =>
-    `<option value="${u.id}">${u.name} (${u.role === "admin" ? "管理員" : "司機"})</option>`
-  ).join("");
-  if (prevLogin && state.users.some(u => u.id === prevLogin)) loginSel.value = prevLogin;
-
-  const oDriver = document.getElementById("oDriver");
-  oDriver.innerHTML = state.users.filter(u => u.role === "driver").map(u =>
-    `<option value="${u.id}">${u.name}</option>`
-  ).join("");
-
-  const filterDriver = document.getElementById("filterDriver");
-  const prevFilter = filterDriver.value;
-  filterDriver.innerHTML = `<option value="all">全部司機</option>` + state.users.map(u =>
-    `<option value="${u.id}">${u.name}</option>`
-  ).join("");
-  if (prevFilter) filterDriver.value = prevFilter;
-}
-
-function login() {
-  const uid = document.getElementById("loginUser").value;
-  const pin = document.getElementById("loginPin").value.trim();
-  const user = state.users.find(u => u.id === uid && String(u.pin) === pin);
-  if (!user) {
-    logMsg("登入失敗：PIN 唔啱");
-    return;
-  }
-  currentUser = { id: user.id, name: user.name, role: user.role };
-  saveSession(currentUser);
-  enterApp();
-  logMsg(`${user.name} 登入成功`);
-}
-
-function logout() {
-  clearSession();
-  currentUser = null;
-  closeSign();
-  document.getElementById("appCard").classList.add("hidden");
-  document.getElementById("btnLogout").classList.add("hidden");
-  document.getElementById("loginCard").classList.remove("hidden");
-  document.getElementById("loginPin").value = "";
-  document.getElementById("whoLine").textContent = "未登入";
-  logMsg("已主動登出");
-}
-
-function enterApp() {
-  document.getElementById("loginCard").classList.add("hidden");
-  document.getElementById("appCard").classList.remove("hidden");
-  document.getElementById("btnLogout").classList.remove("hidden");
-  document.getElementById("whoLine").textContent =
-    `${currentUser.name}（${currentUser.role === "admin" ? "管理員" : "司機"}）`;
-  document.getElementById("tabAdmin").classList.toggle("hidden", currentUser.role !== "admin");
-
-  if (currentUser.role !== "admin") {
-    document.getElementById("filterDriver").value = currentUser.id;
-    document.getElementById("filterDriver").disabled = true;
-  } else {
-    document.getElementById("filterDriver").disabled = false;
-  }
-  switchMode(currentMode);
-  renderAll();
-}
-
-function switchMode(mode) {
-  currentMode = mode;
-  ["today", "orders", "add", "admin"].forEach(m => {
-    document.getElementById("tab" + m[0].toUpperCase() + m.slice(1)).classList.toggle("active", m === mode);
-  });
-  document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
-  document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
-  document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin");
-
-  if (mode === "today") {
-    const today = hkDateKey();
-    document.getElementById("filterDate").value = today;
-    document.getElementById("statDate").value = today;
-    setStatMode("day");
-  } else if (mode === "orders") {
-    document.getElementById("filterDate").value = "";
-  }
-  renderAll();
-}
-
-function setStatMode(mode) {
-  statMode = mode;
-  const isDay = mode === "day";
-  document.getElementById("btnStatDay").className = "sm " + (isDay ? "" : "sec");
-  document.getElementById("btnStatMonth").className = "sm " + (!isDay ? "" : "sec");
-  if (isDay) {
-    document.getElementById("statDate").value = hkDateKey();
-  }
-  ["cardDayCount", "cardDaySigned", "cardDayAmt", "cardDayExp"].forEach(id =>
-    document.getElementById(id).classList.toggle("focus", isDay)
-  );
-  ["cardMonthCount", "cardMonthSigned", "cardMonthAmt", "cardMonthExp"].forEach(id =>
-    document.getElementById(id).classList.toggle("focus", !isDay)
-  );
-  renderStats();
-  document.getElementById("statsCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-function visibleOrders() {
-  if (!currentUser) return [];
-  if (currentUser.role === "admin") return state.orders;
-  return state.orders.filter(o => o.driverId === currentUser.id);
-}
-
-function renderStats() {
-  const targetDay = document.getElementById("statDate").value || hkDateKey();
-  const targetMonth = targetDay.slice(0, 7);
-  const list = visibleOrders();
-
-  let dCnt = 0, dSigned = 0, dAmt = 0, dExp = 0;
-  let mCnt = 0, mSigned = 0, mAmt = 0, mExp = 0;
-
-  for (const o of list) {
-    const dk = o.date || hkDateKey(o.createdAt);
-    const exp = orderExpenseTotal(o);
-    const total = (Number(o.amount) || 0) + exp;
-    if (dk === targetDay) {
-      dCnt++;
-      dExp += exp;
-      if (o.status === "signed") { dSigned++; dAmt += total; }
-    }
-    if (dk.startsWith(targetMonth)) {
-      mCnt++;
-      mExp += exp;
-      if (o.status === "signed") { mSigned++; mAmt += total; }
-    }
-  }
-
-  document.getElementById("stDayCount").textContent = dCnt;
-  document.getElementById("stDaySigned").textContent = dSigned;
-  document.getElementById("stDayAmt").textContent = "$" + dAmt.toLocaleString();
-  document.getElementById("stDayExp").textContent = "$" + dExp.toLocaleString();
-  document.getElementById("stMonthCount").textContent = mCnt;
-  document.getElementById("stMonthSigned").textContent = mSigned;
-  document.getElementById("stMonthAmt").textContent = "$" + mAmt.toLocaleString();
-  document.getElementById("stMonthExp").textContent = "$" + mExp.toLocaleString();
-}
-
-function renderOrders() {
-  const dateFilter = document.getElementById("filterDate").value;
-  const drvFilter = document.getElementById("filterDriver").value;
-  const stFilter = document.getElementById("filterStatus").value;
-  const list = visibleOrders().filter(o => {
-    const dk = o.date || hkDateKey(o.createdAt);
-    if (dateFilter && dk !== dateFilter) return false;
-    if (drvFilter !== "all" && o.driverId !== drvFilter) return false;
-    if (stFilter !== "all" && o.status !== stFilter) return false;
-    return true;
-  });
-
-  const box = document.getElementById("orderList");
-  if (!list.length) {
-    box.innerHTML = `<div class="muted">暫時未有符合條件嘅訂單。</div>`;
-    return;
-  }
-  box.innerHTML = list.map(o => {
-    const drv = state.users.find(u => u.id === o.driverId)?.name || o.driverId;
-    const base = normalizeExpenses(o);
-    const signExtra = Number(o.signExpense) || 0;
-    const expTotal = orderExpenseTotal(o);
-    const total = (Number(o.amount) || 0) + expTotal;
-    const photos = getOrderPhotos(o);
-    return `
-      <div class="order">
-        <div class="order-top">
-          <strong>${o.code} · ${o.store}</strong>
-          <span class="tag ${o.status === "signed" ? "done" : ""}">${o.status === "signed" ? "已簽收" : "待簽收"}</span>
-        </div>
-        <div class="muted">${o.date}｜司機：${drv}｜${o.qty} 件/紮｜運費 $${o.amount} + 雜費 $${expTotal} = <strong>$${total}</strong></div>
-        <div class="muted">雜費明細：隧道 $${base.tunnel}、泊車 $${base.parking}、其他 $${base.other}、簽收另加 $${signExtra}</div>
-        ${o.signedBy ? `<div class="muted">簽收：${o.signedBy}（${o.signedAt || ""}）</div>` : ""}
-        ${photos.length ? `<div class="photo-grid">${photos.map(p => `<img class="thumb" src="${p}" alt="簽收相" />`).join("")}</div>` : ""}
-        <div style="margin-top:8px;">
-          <button class="sm ok" onclick="openSign('${o.id}')">${o.status === "signed" ? "更新簽收" : "立即簽收"}</button>
-        </div>
-      </div>
-    `;
-  }).join("");
-}
-
-function createOrder() {
-  const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
-  const date = document.getElementById("oDate").value || hkDateKey();
-  const store = document.getElementById("oStore").value.trim() || "未填分店";
-  const driverId = currentUser.role === "admin" ? document.getElementById("oDriver").value : currentUser.id;
-  const qty = Math.max(1, Number(document.getElementById("oQty").value) || 1);
-  const expenses = {
-    tunnel: Math.max(0, Number(document.getElementById("oTunnel").value) || 0),
-    parking: Math.max(0, Number(document.getElementById("oParking").value) || 0),
-    other: Math.max(0, Number(document.getElementById("oOtherExp").value) || 0)
-  };
-  const amount = calcRate(qty);
-
-  state.orders.unshift({
-    id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-    code, date, store, driverId, qty, amount, expenses, signExpense: 0,
-    status: "pending", signedBy: "", signedAt: "", photos: [],
-    createdAt: new Date().toISOString()
-  });
-  pushCloud();
-  renderAll();
-  switchMode("today");
-  logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
-}
-
-function openSign(id) {
-  const o = state.orders.find(x => x.id === id);
-  if (!o) return;
-  signingOrderId = id;
-  signingPhotos = [...getOrderPhotos(o)];
-  const base = normalizeExpenses(o);
-  document.getElementById("signTitle").textContent = `${o.code} - ${o.store}`;
-  document.getElementById("signBaseExpInfo").textContent =
-    `開單雜費：隧道 $${base.tunnel}、泊車 $${base.parking}、其他 $${base.other}（目前已累加入額外 $${Number(o.signExpense) || 0}）`;
-  document.getElementById("signBy").value = o.signedBy || "";
-  document.getElementById("signExpense").value = 0;
-  renderSignPhotoThumbs();
-  document.getElementById("signCard").classList.remove("hidden");
-}
-
-function closeSign() {
-  signingOrderId = null;
-  signingPhotos = [];
-  document.getElementById("signPhoto").value = "";
-  document.getElementById("signPhotoList").innerHTML = "";
-  document.getElementById("signCard").classList.add("hidden");
-}
-
-function renderSignPhotoThumbs() {
-  const box = document.getElementById("signPhotoList");
-  if (!signingPhotos.length) {
-    box.innerHTML = `<div class="muted">未有簽收相片</div>`;
-    return;
-  }
-  box.innerHTML = signingPhotos.map((src, idx) => `
-    <div class="photo-item">
-      <img class="thumb" src="${src}" alt="簽收相 ${idx + 1}" />
-      <button type="button" class="photo-del" onclick="removeSignPhoto(${idx})">×</button>
-    </div>
-  `).join("");
-}
-
-function removeSignPhoto(idx) {
-  signingPhotos.splice(idx, 1);
-  renderSignPhotoThumbs();
-}
-
-function handlePhotos(ev) {
-  const files = Array.from(ev.target.files || []);
-  files.forEach(file => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxW = 800;
-        const scale = Math.min(1, maxW / img.width);
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        signingPhotos.push(canvas.toDataURL("image/jpeg", 0.65));
-        renderSignPhotoThumbs();
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
-  ev.target.value = "";
-}
-
-function confirmSign() {
-  const o = state.orders.find(x => x.id === signingOrderId);
-  if (!o) return;
-  const extra = Math.max(0, Number(document.getElementById("signExpense").value) || 0);
-  o.status = "signed";
-  o.signedBy = document.getElementById("signBy").value.trim() || currentUser.name;
-  o.signExpense = (Number(o.signExpense) || 0) + extra;
-  o.signedAt = new Date().toLocaleString("zh-HK", { hour12: false });
-  o.photos = [...signingPhotos];
-  delete o.photo;
-  pushCloud();
-  closeSign();
-  renderAll();
-  logMsg(`訂單 ${o.code} 已簽收（相片 ${o.photos.length} 張，額外雜費 +$${extra}）`);
-}
-
-function importWhatsApp() {
-  const lines = document.getElementById("waInput").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  let added = 0, skipped = 0;
-  for (const line of lines) {
-    const [code, store, qtyRaw, drvName] = line.split(",").map(s => (s || "").trim());
-    if (!code) continue;
-    if (state.orders.some(o => o.code === code)) { skipped++; continue; }
-    const matched = state.users.find(u => u.name === drvName) || state.users.find(u => u.role === "driver");
-    const qty = Math.max(1, Number(qtyRaw) || 10);
-    state.orders.unshift({
-      id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-      code, date: hkDateKey(), store: store || "WhatsApp 單",
-      driverId: matched ? matched.id : "d1",
-      qty, amount: calcRate(qty),
-      expenses: { tunnel: 0, parking: 0, other: 0 }, signExpense: 0,
-      status: "pending", signedBy: "", signedAt: "", photos: [],
-      createdAt: new Date().toISOString()
-    });
-    added++;
-  }
-  pushCloud();
-  renderAll();
-  logMsg(`WhatsApp 匯入完成：新增 ${added} 單，跳過重複 ${skipped} 單`);
-}
-
-function renderDrivers() {
-  const tb = document.getElementById("driverTable");
-  tb.innerHTML = state.users.map(u => `
-    <tr>
-      <td>${u.name}</td>
-      <td>${u.role === "admin" ? "管理員" : "司機"}</td>
-      <td>${u.pin}</td>
-      <td><button class="sm err" onclick="removeDriver('${u.id}')">刪除</button></td>
-    </tr>
-  `).join("");
-}
-
-function addDriver() {
-  const name = document.getElementById("newDriverName").value.trim();
-  const pin = document.getElementById("newDriverPin").value.trim();
-  const role = document.getElementById("newDriverRole").value;
-  if (!name || !/^\d{4,6}$/.test(pin)) { logMsg("請輸入名稱及 4–6 位數字 PIN"); return; }
-  if (state.users.some(u => u.pin === pin)) { logMsg("PIN 重複，請換另一個"); return; }
-  state.users.push({ id: "u_" + Date.now(), name, pin, role });
-  document.getElementById("newDriverName").value = "";
-  document.getElementById("newDriverPin").value = "";
-  pushCloud();
-  populateUserSelects();
-  renderDrivers();
-  logMsg(`已新增 ${name}`);
-}
-
-function removeDriver(id) {
-  const target = state.users.find(u => u.id === id);
-  const adminCount = state.users.filter(u => u.role === "admin").length;
-  if (target?.role === "admin" && adminCount <= 1) {
-    logMsg("不能刪除最後一個管理員");
-    return;
-  }
-  state.users = state.users.filter(u => u.id !== id);
-  pushCloud();
-  populateUserSelects();
-  renderDrivers();
-  logMsg(`已移除 ${target?.name || id}`);
-}
-
-function resetDefaultDrivers() {
-  state.users = structuredClone(DEFAULT_USERS);
-  pushCloud();
-  populateUserSelects();
-  renderDrivers();
-  logMsg("已還原預設 PIN");
-}
-
-function exportCSV21() {
-  const headers = [
-    "id","code","date","store","driverId","driverName","qty","amount","expense","total",
-    "status","signedBy","signedAt","createdAt","photoCount","moq","extraQty","tunnel","parking","otherExpense","exportedAt"
-  ];
-  const nowStr = new Date().toISOString();
-  const rows = [headers.join(",")];
-  for (const o of state.orders) {
-    const drvName = state.users.find(u => u.id === o.driverId)?.name || "";
-    const qty = Number(o.qty) || 0;
-    const amt = Number(o.amount) || 0;
-    const base = normalizeExpenses(o);
-    const exp = orderExpenseTotal(o);
-    const photos = getOrderPhotos(o);
-    const vals = [
-      o.id, o.code, o.date, o.store, o.driverId, drvName, qty, amt, exp, amt + exp,
-      o.status, o.signedBy || "", o.signedAt || "", o.createdAt || "", photos.length,
-      200, Math.max(0, qty - 10), base.tunnel, base.parking, base.other + (Number(o.signExpense) || 0), nowStr
-    ].map(v => `"${String(v).replace(/"/g, '""')}"`);
-    rows.push(vals.join(","));
-  }
-  const blob = new Blob(["\uFEFF" + rows.join("\n")], { type: "text/csv;charset=utf-8;" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `tung_yun_orders_${hkDateKey()}.csv`;
-  a.click();
-  logMsg(`已匯出 ${state.orders.length} 筆 21 欄 CSV`);
-}
-
-function clearTestOrders() {
-  if (!confirm("確定清空全部訂單？")) return;
-  state.orders = [];
-  pushCloud();
-  renderAll();
-  logMsg("已清空全部訂單");
-}
-
-function renderAll() {
-  renderStats();
-  renderOrders();
-  if (currentUser?.role === "admin") renderDrivers();
-}
-
-// 啟動流程：先讀本機 -> 還原免重登 session -> 背景同步 Firebase
-loadLocal();
-document.getElementById("statDate").value = hkDateKey();
-document.getElementById("oDate").value = hkDateKey();
-document.getElementById("filterDate").value = hkDateKey();
-populateUserSelects();
-previewCalc();
-
-const savedSession = loadSession();
-if (savedSession) {
-  const matched = state.users.find(u => u.id === savedSession.id) || savedSession;
-  currentUser = { id: matched.id, name: matched.name, role: matched.role };
-  enterApp();
-  logMsg(`已從本機快取還原登入：${currentUser.name}`);
-} else {
-  setNetBadge(navigator.onLine, navigator.onLine ? "待同步" : "離線");
-}
-
-window.addEventListener("online", () => syncNow());
-window.addEventListener("offline", () => setNetBadge(false, "離線快取中"));
-syncNow();
-</script>
-</body>
-</html>
