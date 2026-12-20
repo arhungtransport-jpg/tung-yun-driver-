@@ -686,46 +686,46 @@ function renderOrders() {
 
 function createOrder() {
   if (!currentUser || currentUser.role !== "admin") return;
-try {
-  const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
-  const date = document.getElementById("oDate").value || hkDateKey();
-  const store = document.getElementById("oStore").value.trim() || "未填分店";
-  const driverId = document.getElementById("oDriver").value || currentUser.id;
-  const qty = Math.max(1, Number(document.getElementById("oQty").value) || 1);
 
-  const expenses = {
-    tunnel: Math.max(0, Number(document.getElementById("oTunnel").value) || 0),
-    parking: Math.max(0, Number(document.getElementById("oParking").value) || 0),
-    other: Math.max(0, Number(document.getElementById("oOther").value) || 0)
-  };
+  try {
+    const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
+    const date = document.getElementById("oDate").value || hkDateKey();
+    const store = document.getElementById("oStore").value.trim() || "未填分店";
+    const driverId = document.getElementById("oDriver").value || currentUser.id;
+    const qty = Math.max(1, Number(document.getElementById("oQty").value) || 1);
 
-  const amount = calcRate(qty);
+    const expenses = {
+      tunnel: Math.max(0, Number(document.getElementById("oTunnel").value) || 0),
+      parking: Math.max(0, Number(document.getElementById("oParking").value) || 0),
+      other: Math.max(0, Number(document.getElementById("oOther").value) || 0)
+    };
 
-  state.orders.unshift({
-    id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-    code,
-    date,
-    store,
-    driverId,
-    qty,
-    amount,
-    expenses,
-    signExpense: 0,
-    photos: [],
-    status: "pending",
-    signedBy: "",
-    signedAt: "",
-    createdAt: new Date().toISOString()
-  });
+    const amount = calcRate(qty);
 
-  pushCloud();
-  renderAll();
-  switchMode("today");
-  logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
-}
-} catch (err) {
-  alert("建立訂單出錯：" + err.message);
-}
+    state.orders.unshift({
+      id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      code,
+      date,
+      store,
+      driverId,
+      qty,
+      amount,
+      expenses,
+      signExpense: 0,
+      photos: [],
+      status: "pending",
+      signedBy: "",
+      signedAt: "",
+      createdAt: new Date().toISOString()
+    });
+
+    pushCloud();
+    renderAll();
+    switchMode("today");
+    logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
+  } catch (err) {
+    alert("建立訂單出錯：" + err.message);
+  }
 function openSign(id) {
   const o = state.orders.find(x => x.id === id);
   if (!o) return;
