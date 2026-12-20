@@ -480,11 +480,16 @@
         return { id: did, name: u ? u.name : did, count: rows.length, amt, paidExp, diff, net: amt + diff };
       });
       const settleRows = isAdmin ? byDriver : byDriver.filter(r => r.id === currentUser.id);
-      const settleEl = document.getElementById("settlementPanel");
+            const settleEl = document.getElementById("settlementPanel");
       if (settleEl) {
-        settleEl.innerHTML = !driverIds.length ? `<div class="muted">此期間暫無派單，無雜費攤分資料。</div>`
-          : `<div class="muted" style="margin-bottom:6px;">全隊總雜費 <strong>$${totalAllExp}</strong> ÷ ${driverIds.length} 位出車司機 ＝ 每人應攤 <strong>$${avgShare.toFixed(1)}</strong></div>`
-            + settleRows.map(r => `<div class="settle-row"><div><strong>${r.name}</strong>（${r.count}單）· 運費 $${r.amt} · 實付雜費 $${r.paidExp}</div><div>多退少補：${r.diff>=0?`<span class="pos">退返 +$${r.diff.toFixed(1)}</span>`:`<span class="neg">補交 -$${Math.abs(r.diff).toFixed(1)}</span>`} ｜ <strong>實際應得 $${r.net.toFixed(1)}</strong></div></div>`).join("");
+        if (!totalOrders) {
+          settleEl.innerHTML = `<div class="muted">此期間暫無派單，無雜費攤分資料。</div>`;
+        } else if (statMode !== "month") {
+          settleEl.innerHTML = `<div class="muted">今日只顯示流水（總雜費 <strong>$${totalAllExp}</strong> ÷ ${totalOrders} 單 ＝ 每單 <strong>$${perOrderExp.toFixed(1)}</strong>）；多退少補及實際應得請切去「本月」。</div>`;
+        } else {
+          settleEl.innerHTML = `<div class="muted" style="margin-bottom:6px;">本月總雜費 <strong>$${totalAllExp}</strong> ÷ ${totalOrders} 單 ＝ 每單攤 <strong>$${perOrderExp.toFixed(1)}</strong></div>`
+            + settleRows.map(r => `<div class="settle-row"><div><strong>${r.name}</strong>（${r.count}單）· 運費 $${r.amt} · 實付雜費 $${r.paidExp} · 應攤 $${r.shareExp.toFixed(1)}</div><div>多退少補：${r.diff>=0?`<span class="pos">退返 +$${r.diff.toFixed(1)}</span>`:`<span class="neg">補交 -$${Math.abs(r.diff).toFixed(1)}</span>`} ｜ <strong>實際應得 $${r.net.toFixed(1)}</strong></div></div>`).join("");
+        }
       }
 
       const visible = isAdmin ? state.orders : state.orders.filter(o => o.driverId === currentUser.id);
