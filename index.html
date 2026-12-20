@@ -209,30 +209,35 @@
         </select>
       </div>
       <div id="orderList"></div>
-    </div>
-
-    <!-- 新增訂單 -->
-    <div id="viewAdd" class="card hidden">
-      <h3 style="margin:0 0 6px;">新增派單</h3>
+     <!-- 新增訂單 -->
+  <div id="viewAdd" class="card hidden">
+    <div id="adminAddPanel">
+      <h3 style="margin:0 0 6px;">新增派單／開單</h3>
       <div class="row">
-        <div><label>單號</label><input id="oCode" placeholder="例如 TY-101" /></div>
-        <div><label>日期</label><input id="oDate" type="date" /></div>
+        <div><label>單號</label><input id="oCode" placeholder="例如 DO-2026-001"></div>
+        <div><label>日期</label><input id="oDate" type="date"></div>
       </div>
       <div class="row">
-        <div><label>客戶／分店</label><input id="oStore" placeholder="例如 百佳 荃灣店" /></div>
+        <div><label>客戶／分店</label><input id="oStore" placeholder="例如 惠康荃灣店"></div>
         <div><label>負責司機</label><select id="oDriver"></select></div>
       </div>
       <div class="row">
-        <div><label>件數／紮數</label><input id="oQty" type="number" min="1" value="10" oninput="previewCalc()" /></div>
-        <div><label>隧道費 ($)</label><input id="oTunnel" type="number" min="0" value="0" oninput="previewCalc()" /></div>
+        <div><label>件數／紮數</label><input id="oQty" type="number" min="1" value="10" oninput="previewCalc()"></div>
+        <div><label>隧道費 ($)</label><input id="oTunnel" type="number" min="0" value="0" oninput="previewCalc()"></div>
       </div>
       <div class="row">
-        <div><label>泊車費 ($)</label><input id="oParking" type="number" min="0" value="0" oninput="previewCalc()" /></div>
-        <div><label>其他雜費 ($)</label><input id="oOtherExp" type="number" min="0" value="0" oninput="previewCalc()" /></div>
+        <div><label>泊車費 ($)</label><input id="oParking" type="number" min="0" value="0" oninput="previewCalc()"></div>
+        <div><label>其他雜費 ($)</label><input id="oOther" type="number" min="0" value="0" oninput="previewCalc()"></div>
       </div>
-      <div id="calcPreview" class="muted" style="margin-top:8px; font-weight:700;">MOQ $200（包 10 件/紮），超出每件/紮 +$20 → 預計運費 $200 + 雜費 $0 = $200</div>
+      <div id="calcPreview" class="muted"></div>
       <button class="ok" onclick="createOrder()">建立訂單</button>
     </div>
+
+    <div id="driverFeedPanel" class="hidden">
+      <h3 style="margin:0 0 6px;">即時新增訂單</h3>
+      <div id="driverNewOrderList"></div>
+    </div>
+  </div>
 
     <!-- 管理員工具 -->
     <div id="viewAdmin" class="card hidden">
@@ -535,7 +540,7 @@ function enterApp() {
     `${currentUser.name}（${currentUser.role === "admin" ? "管理員" : "司機"}）`;
   document.getElementById("tabAdmin").classList.toggle("hidden", currentUser.role !== "admin");
   document.getElementById("logCard").classList.toggle("hidden", currentUser.role !== "admin"); 
-  document.getElementById("tabAdd").classList.toggle("hidden", currentUser.role !== "admin");
+  
 
   if (currentUser.role !== "admin") {
     document.getElementById("filterDriver").value = currentUser.id;
@@ -549,20 +554,35 @@ function enterApp() {
 
 function switchMode(mode) {
   currentMode = mode;
+  const isAdmin = currentUser && currentUser.role === "admin";
+
   ["today", "orders", "add", "admin"].forEach(m => {
     document.getElementById("tab" + m[0].toUpperCase() + m.slice(1)).classList.toggle("active", m === mode);
   });
+
   document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
   document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
   document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin");
-const isAdmin = currentUser && currentUser.role === "admin";
-document.getElementById("tabAdd").classList.toggle("hidden", !isAdmin);
-if (mode === "add" && !isAdmin) {
-  document.getElementById("viewAdd").classList.add("hidden");
-  mode = "today";
-}
-  if (mode === "today") {
+
+  if (mode === "add") {
+    const adminPanel = document.getElementById("adminAddPanel");
+    const driverPanel = document.getElementById("driverFeedPanel");
+    if (adminPanel) adminPanel.classList.toggle("hidden", !isAdmin);
+    if (driverPanel) driverPanel.classList.toggle("hidden", isAdmin);
+    if (!isAdmin && typeof renderDriverNewOrders === "function") {
+      renderDriverNewOrders();
+    }
+  } else if (mode === "today") {
     const today = hkDateKey();
+    document.getElementById("filterDate").value = today;
+    document.getElementById("statDate").value = today;
+    setStatMode("day");
+  } else if (mode === "orders") {
+    document.getElementById("filterDate").value = "";
+  }
+
+  renderAll();
+}
     document.getElementById("filterDate").value = today;
     document.getElementById("statDate").value = today;
     setStatMode("day");
