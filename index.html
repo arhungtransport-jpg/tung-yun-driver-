@@ -283,7 +283,7 @@
     </div>
   </div>
 
-  <div class="card">
+  <div class="card hidden">
     <div style="font-weight:700; margin-bottom:6px;">系統紀錄</div>
     <div id="logBox" class="log">初始化中...</div>
   </div>
@@ -524,6 +524,7 @@ function logout() {
   document.getElementById("loginPin").value = "";
   document.getElementById("whoLine").textContent = "未登入";
   logMsg("已主動登出");
+  document.getElementById("logCard").classList.add("hidden");
 }
 
 function enterApp() {
@@ -533,6 +534,8 @@ function enterApp() {
   document.getElementById("whoLine").textContent =
     `${currentUser.name}（${currentUser.role === "admin" ? "管理員" : "司機"}）`;
   document.getElementById("tabAdmin").classList.toggle("hidden", currentUser.role !== "admin");
+  document.getElementById("logCard").classList.toggle("hidden", currentUser.role !== "admin"); 
+  document.getElementById("tabAdd").classList.toggle("hidden", currentUser.role !== "admin");
 
   if (currentUser.role !== "admin") {
     document.getElementById("filterDriver").value = currentUser.id;
