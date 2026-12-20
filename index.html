@@ -582,15 +582,7 @@ function switchMode(mode) {
   }
 
   renderAll();
-}
-    document.getElementById("filterDate").value = today;
-    document.getElementById("statDate").value = today;
-    setStatMode("day");
-  } else if (mode === "orders") {
-    document.getElementById("filterDate").value = "";
   }
-  renderAll();
-}
 
 function setStatMode(mode) {
   statMode = mode;
