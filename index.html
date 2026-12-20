@@ -686,7 +686,7 @@ function renderOrders() {
 
 function createOrder() {
   if (!currentUser || currentUser.role !== "admin") return;
-
+try {
   const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
   const date = document.getElementById("oDate").value || hkDateKey();
   const store = document.getElementById("oStore").value.trim() || "未填分店";
@@ -723,7 +723,9 @@ function createOrder() {
   switchMode("today");
   logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
 }
-
+} catch (err) {
+  alert("建立訂單出錯：" + err.message);
+}
 function openSign(id) {
   const o = state.orders.find(x => x.id === id);
   if (!o) return;
