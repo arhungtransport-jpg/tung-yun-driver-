@@ -490,7 +490,7 @@
           settleEl.innerHTML = `<div class="muted" style="margin-bottom:6px;">本月總雜費 <strong>$${totalAllExp}</strong> ÷ ${totalOrders} 單 ＝ 每單攤 <strong>$${perOrderExp.toFixed(1)}</strong></div>`
             + settleRows.map(r => `<div class="settle-row"><div><strong>${r.name}</strong>（${r.count}單）· 運費 $${r.amt} · 實付雜費 $${r.paidExp} · 應攤 $${r.shareExp.toFixed(1)}</div><div>多退少補：${r.diff>=0?`<span class="pos">退返 +$${r.diff.toFixed(1)}</span>`:`<span class="neg">補交 -$${Math.abs(r.diff).toFixed(1)}</span>`} ｜ <strong>實際應得 $${r.net.toFixed(1)}</strong></div></div>`).join("");
         }
-      }
+      
 
       const visible = isAdmin ? state.orders : state.orders.filter(o => o.driverId === currentUser.id);
       const filterVal = document.getElementById("filterDate")?.value || "";
