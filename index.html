@@ -334,18 +334,33 @@
     }
     function logout() { currentUser = null; closeSignModal(); closeEditModal(); syncLogVisibility(); document.getElementById("appCard").classList.add("hidden"); document.getElementById("loginCard").classList.remove("hidden"); }
     function switchMode(mode) {
-      currentMode = mode; const isAdmin = Boolean(currentUser && currentUser.role === "admin");
-      ["today", "orders", "add", "admin"].forEach(m => { const b = document.getElementById("tab" + m[0].toUpperCase() + m.slice(1)); if (b) b.className = m === mode ? "" : "sec"; });
-      document.getElementById("tabAdmin").classList.toggle("hidden", !isAdmin); syncLogVisibility();
-      document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
-      document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
-      document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin" || !isAdmin);
-      document.getElementById("statsCard").classList.toggle("hidden", mode === "add" || mode === "admin");
-      const ap = document.getElementById("adminAddPanel"), dp = document.getElementById("driverFeedPanel");
-      ap.classList.toggle("hidden", mode !== "add" || !isAdmin); dp.classList.toggle("hidden", mode !== "add" || isAdmin);
-      if (mode === "add" && isAdmin) previewCalc();
-      if (mode === "today") document.getElementById("filterDate").value = hkDateKey(); else if (mode === "orders") document.getElementById("filterDate").value = "";
-      document.getElementById("ordersTitle").textContent = mode === "today" ? "今日行程" : "全部派單"; renderAll();
+  currentMode = mode;
+  const isAdmin = Boolean(currentUser && currentUser.role === "admin");
+
+  ["today", "orders", "month", "add", "admin"].forEach(m => {
+    const b = document.getElementById("tab" + m[0].toUpperCase() + m.slice(1));
+    if (b) b.className = m === mode ? "" : "sec";
+  });
+  document.getElementById("tabAdmin").classList.toggle("hidden", !isAdmin);
+  syncLogVisibility();
+
+  document.getElementById("statsCard").classList.toggle("hidden", mode !== "today");
+  document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
+  document.getElementById("viewMonth").classList.toggle("hidden", mode !== "month");
+  document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
+  document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin" || !isAdmin);
+
+  const ap = document.getElementById("adminAddPanel"), dp = document.getElementById("driverFeedPanel");
+  ap.classList.toggle("hidden", mode !== "add" || !isAdmin);
+  dp.classList.toggle("hidden", mode !== "add" || isAdmin);
+  if (mode === "add" && isAdmin) previewCalc();
+
+  if (mode === "today") document.getElementById("filterDate").value = hkDateKey();
+  else if (mode === "orders") document.getElementById("filterDate").value = "";
+
+  document.getElementById("ordersTitle").textContent = mode === "today" ? "今日行程" : "全部派單";
+  renderAll();
+
     }
     function createOrder() {
       if (!currentUser || currentUser.role !== "admin") return;
