@@ -142,6 +142,7 @@
           <div class="row">
             <div><label>泊車費 ($)</label><input id="oParking" type="number" min="0" value="0" oninput="previewCalc()" /></div>
             <div><label>其他雜費 ($)</label><input id="oOther" type="number" min="0" value="0" oninput="previewCalc()" /></div>
+            <div><label>附加費 ($，偏遠地區，唔攤分)</label><input id="oSurcharge" type="number" min="0" value="0" oninput="previewCalc()" /></div>
           </div>
           <div id="calcPreview" class="muted" style="margin-top:8px;"></div>
           <button class="ok" onclick="createOrder()">建立訂單</button>
@@ -233,6 +234,7 @@
         <div><label>隧道費 ($)</label><input id="sTunnel" type="number" min="0" value="0" /></div>
         <div><label>泊車費 ($)</label><input id="sParking" type="number" min="0" value="0" /></div>
         <div><label>其他雜費 ($)</label><input id="sOther" type="number" min="0" value="0" /></div>
+        <div><label>附加費 ($，管理員填)</label><input id="sSurcharge" type="number" min="0" value="0" /></div>
       </div>
       <label>簽收／單據相片（自動壓縮）</label>
       <input id="signPhotoInput" type="file" accept="image/*" multiple onchange="handleSignPhotos(event)" />
@@ -293,9 +295,10 @@
       const t = Math.max(0, Number(document.getElementById("oTunnel")?.value) || 0);
       const p = Math.max(0, Number(document.getElementById("oParking")?.value) || 0);
       const o = Math.max(0, Number(document.getElementById("oOther")?.value) || 0);
+      const sur = Math.max(0, Number(document.getElementById("oSurcharge")?.value) || 0);
       const rate = calcRate(qty);
       const el = document.getElementById("calcPreview");
-      if (el) el.textContent = `MOQ $200（包 10 件/紮）→ 預計運費 $${rate} + 雜費 $${t + p + o} = $${rate + t + p + o}`;
+      if (el) el.textContent = `MOQ $200（包 10 件/紮）→ 預計運費 $${rate} + 雜費 $${t + p + o} + 附加費 $${sur} = $${rate + t + p + o + sur}`;
     }
 
     function saveLocal() {
@@ -566,7 +569,7 @@
 
       state.orders.unshift({
         id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-        code, date, store, driverId, qty, amount, expenses,
+        code, date, store, driverId, qty, amount, expenses, surcharge: Math.max(0, Number(document.getElementById("oSurcharge").value) || 0),
         photos: [],
         status: "pending",
         signedBy: "",
@@ -590,11 +593,12 @@
       const ex = o.expenses || {};
 
       document.getElementById("signTitle").textContent = `簽收：${o.code}`;
-      document.getElementById("signMeta").textContent = `${o.store} ｜ ${o.date} ｜ ${o.qty}件 ｜ 運費 $${o.amount}`;
+      document.getElementById("signMeta").textContent = `${o.store} ｜ ${o.date} ｜ ${o.qty}件 ｜ 運費 $${o.amount}${o.surcharge?` ｜ 附加費 $${o.surcharge}`:""}`;
       document.getElementById("signBy").value = o.signedBy || "";
       document.getElementById("sTunnel").value = ex.tunnel || 0;
       document.getElementById("sParking").value = ex.parking || 0;
       document.getElementById("sOther").value = ex.other || 0;
+      const sSur=document.getElementById("sSurcharge"); sSur.value=o.surcharge||0; sSur.disabled=currentUser.role!=="admin";
       document.getElementById("signPhotoInput").value = "";
       renderDraftPhotos();
       document.getElementById("signModal").classList.remove("hidden");
@@ -688,6 +692,7 @@
         parking: Math.max(0, Number(document.getElementById("sParking").value) || 0),
         other: Math.max(0, Number(document.getElementById("sOther").value) || 0)
       };
+      if (currentUser.role==="admin") o.surcharge=Math.max(0, Number(document.getElementById("sSurcharge").value) || 0);
       o.photos = draftPhotos.slice();
       o.signedBy = signedBy;
       o.signedAt = new Date().toISOString();
@@ -714,18 +719,19 @@
         if(q && !(st[0]+" "+st[1]).toLowerCase().includes(q)) return "";
         const sel=storeSelection[i];
         const qty=sel?sel.qty:st[2];
-        const drvId=sel?sel.driverId:(allSel?.value||drivers[0]?.id||"");
-        return `<div class="order-item"><label style="display:flex;gap:8px;align-items:flex-start;font-size:1rem;"><input type="checkbox" style="width:22px;height:22px;flex:0 0 auto;" ${sel?"checked":""} onchange="toggleStore(${i},this.checked)" /><span><strong>${escapeHtml(st[0])}</strong><br/><span class="muted">${escapeHtml(st[1])}</span></span></label><div class="row"><div><label>件數</label><input type="number" min="1" value="${qty}" onchange="setStoreQty(${i},this.value)" /></div><div><label>司機</label><select onchange="setStoreDriver(${i},this.value)">${drivers.map(u=>`<option value="${escapeAttr(u.id)}" ${u.id===drvId?"selected":""}>${escapeHtml(u.name)}</option>`).join("")}</select></div></div></div>`;
+        const drvId=sel?sel.driverId:(allSel?.value||drivers[0]?.id||""); const sur=sel?(sel.surcharge||0):0;
+        return `<div class="order-item"><label style="display:flex;gap:8px;align-items:flex-start;font-size:1rem;"><input type="checkbox" style="width:22px;height:22px;flex:0 0 auto;" ${sel?"checked":""} onchange="toggleStore(${i},this.checked)" /><span><strong>${escapeHtml(st[0])}</strong><br/><span class="muted">${escapeHtml(st[1])}</span></span></label><div class="row"><div><label>件數</label><input type="number" min="1" value="${qty}" onchange="setStoreQty(${i},this.value)" /></div><div><label>附加費 ($)</label><input type="number" min="0" value="${sur}" onchange="setStoreSurcharge(${i},this.value)" /></div><div><label>司機</label><select onchange="setStoreDriver(${i},this.value)">${drivers.map(u=>`<option value="${escapeAttr(u.id)}" ${u.id===drvId?"selected":""}>${escapeHtml(u.name)}</option>`).join("")}</select></div></div></div>`;
       }).join("") || '<div class="muted">搵唔到分店</div>';
       updateStoreSummary();
     }
-    function ensureStore(i){ if(!storeSelection[i]){ const d=document.getElementById("storeDriverAll")?.value||storeDrivers()[0]?.id||""; storeSelection[i]={qty:STORES[i][2],driverId:d}; } return storeSelection[i]; }
+    function ensureStore(i){ if(!storeSelection[i]){ const d=document.getElementById("storeDriverAll")?.value||storeDrivers()[0]?.id||""; storeSelection[i]={qty:STORES[i][2],driverId:d,surcharge:0}; } return storeSelection[i]; }
     function toggleStore(i,on){ if(on) ensureStore(i); else delete storeSelection[i]; updateStoreSummary(); }
     function setStoreQty(i,v){ ensureStore(i).qty=Math.max(1,Number(v)||1); updateStoreSummary(); }
     function setStoreDriver(i,v){ ensureStore(i).driverId=v; }
+    function setStoreSurcharge(i,v){ ensureStore(i).surcharge=Math.max(0,Number(v)||0); updateStoreSummary(); }
     function applyStoreDriverAll(){ const v=document.getElementById("storeDriverAll").value; Object.values(storeSelection).forEach(x=>x.driverId=v); renderStores(); }
     function toggleAllStores(on){ storeSelection={}; if(on) STORES.forEach((_,i)=>ensureStore(i)); renderStores(); }
-    function updateStoreSummary(){ const idx=Object.keys(storeSelection); const totalQty=idx.reduce((s,i)=>s+storeSelection[i].qty,0); const amt=idx.reduce((s,i)=>s+calcRate(storeSelection[i].qty),0); const el=document.getElementById("storeSummary"); if(el) el.textContent=`已剔選 ${idx.length} 間，共 ${totalQty} 件，預計運費 $${amt}`; }
+    function updateStoreSummary(){ const idx=Object.keys(storeSelection); const totalQty=idx.reduce((s,i)=>s+storeSelection[i].qty,0); const amt=idx.reduce((s,i)=>s+calcRate(storeSelection[i].qty),0); const surTot=idx.reduce((s,i)=>s+(storeSelection[i].surcharge||0),0); const el=document.getElementById("storeSummary"); if(el) el.textContent=`已剔選 ${idx.length} 間，共 ${totalQty} 件，預計運費 $${amt}，附加費 $${surTot}`; }
     function createStoreOrders(){
       if(!currentUser||currentUser.role!=="admin") return;
       const date=document.getElementById("storeDate")?.value||hkDateKey();
@@ -736,7 +742,7 @@
         const label=STORES[i][0]; const code=label.split(" ")[0];
         if(state.orders.some(o=>o.code===code&&o.date===date)){ dup++; return; }
         const sel=storeSelection[i];
-        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),expenses:{tunnel:0,parking:0,other:0},photos:[],status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
+        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
         added++;
       });
       storeSelection={}; pushCloud(); renderStores();
@@ -787,12 +793,13 @@
       const byDay={};
       visible.filter(o=>(o.date||"").startsWith(ym)).forEach(o=>{
         const ex=o.expenses||{}; const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
-        if(!byDay[o.date]) byDay[o.date]={date:o.date,count:0,signed:0,amount:0,exp:0};
+        if(!byDay[o.date]) byDay[o.date]={date:o.date,count:0,signed:0,amount:0,exp:0,surcharge:0};
         byDay[o.date].count++; if(o.status==="signed")byDay[o.date].signed++;
-        byDay[o.date].amount+=Number(o.amount)||0; byDay[o.date].exp+=exp;
+        byDay[o.date].amount+=Number(o.amount)||0; byDay[o.date].exp+=exp; byDay[o.date].surcharge+=Number(o.surcharge)||0;
       });
       return {ym,rows:Object.values(byDay).sort((a,b)=>a.date.localeCompare(b.date))};
     }
+    function toggleDayDetail(btn){ const box=btn.nextElementSibling; const open=box.classList.toggle("hidden"); btn.textContent=open?"展開每日總結 ▾":"收起每日總結 ▴"; }
     function renderMonth(){
       if(!currentUser) return;
       const {ym,rows}=monthRows();
@@ -805,38 +812,57 @@
       const perOrder=allCount?allExp/allCount:0;
       const byDriver={};
       ymOrders.forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
-        if(!byDriver[o.driverId])byDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0};
-        byDriver[o.driverId].count++;byDriver[o.driverId].amount+=Number(o.amount)||0;byDriver[o.driverId].exp+=exp;});
+        if(!byDriver[o.driverId])byDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0,surcharge:0};
+        byDriver[o.driverId].count++;byDriver[o.driverId].amount+=Number(o.amount)||0;byDriver[o.driverId].exp+=exp;byDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
       const drvRows=Object.values(byDriver).filter(r=>currentUser.role==="admin"||r.driverId===currentUser.id).sort((a,b)=>b.count-a.count);
       document.getElementById("monthDriverList").innerHTML=drvRows.length?
         `<div class="muted" style="margin-bottom:6px;">全體司機全月 ${allCount} 單，總雜費 $${allExp.toFixed(2)}，每單分攤 $${perOrder.toFixed(2)}</div>`+
-        drvRows.map(r=>{const drv=state.users.find(u=>u.id===r.driverId);const share=r.count*perOrder;const diff=r.exp-share;const net=r.amount+r.exp-share;
-          return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(drv?drv.name:r.driverId)}</strong><span class="badge ok">應得 $${net.toFixed(2)}</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount} ｜ 自己雜費 $${r.exp.toFixed(2)} ｜ 分攤雜費 $${share.toFixed(2)} ｜ 多除少補 ${diff>=0?"補回":"扣回"} $${Math.abs(diff).toFixed(2)}</div></div>`;}).join("")
+        drvRows.map(r=>{const drv=state.users.find(u=>u.id===r.driverId);const share=r.count*perOrder;const diff=r.exp-share;const net=r.amount+r.exp+(r.surcharge||0)-share;
+          return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(drv?drv.name:r.driverId)}</strong><span class="badge ok">應得 $${net.toFixed(2)}</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount} ｜ 自己雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 分攤雜費 $${share.toFixed(2)} ｜ 多除少補 ${diff>=0?"補回":"扣回"} $${Math.abs(diff).toFixed(2)}</div></div>`;}).join("")
         :'<div class="muted">呢個月暫無派單</div>';
-      document.getElementById("monthList").innerHTML=rows.length?rows.map(r=>`<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.date)}</strong><span class="badge ${r.signed===r.count?"ok":""}">${r.signed}/${r.count} 已簽收</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount.toFixed(2)} ｜ 雜費 $${r.exp.toFixed(2)} ｜ 合計 $${(r.amount+r.exp).toFixed(2)}</div></div>`).join(""):'<div class="muted">呢個月暫無派單</div>';
+      document.getElementById("monthList").innerHTML=rows.length?rows.map(r=>{
+        const dayByDriver={};
+        ymOrders.filter(o=>o.date===r.date).forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
+          if(!dayByDriver[o.driverId])dayByDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0,surcharge:0};
+          dayByDriver[o.driverId].count++;dayByDriver[o.driverId].amount+=Number(o.amount)||0;dayByDriver[o.driverId].exp+=exp;dayByDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
+        const dayRows=Object.values(dayByDriver).filter(x=>currentUser.role==="admin"||x.driverId===currentUser.id);
+        const detail=dayRows.map(x=>{const drv=state.users.find(u=>u.id===x.driverId);const share=x.count*perOrder;const net=x.amount+x.exp+(x.surcharge||0)-share;
+          return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);"><strong style="color:var(--ink);">${escapeHtml(drv?drv.name:x.driverId)}</strong>：${x.count} 單 ｜ 運費 $${x.amount.toFixed(2)} ｜ 自己雜費 $${x.exp.toFixed(2)} ｜ 附加費 $${(x.surcharge||0).toFixed(2)} ｜ 分攤 $${share.toFixed(2)} ｜ 應得 $${net.toFixed(2)}</div>`;}).join("");
+        return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.date)}</strong><span class="badge ${r.signed===r.count?"ok":""}">${r.signed}/${r.count} 已簽收</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount.toFixed(2)} ｜ 雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 合計 $${(r.amount+r.exp+(r.surcharge||0)).toFixed(2)}</div><button class="sec sm" style="margin-top:8px;" onclick="toggleDayDetail(this)">展開每日總結 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div>`;
+      }).join(""):'<div class="muted">呢個月暫無派單</div>';
     }
     function exportMonthCsv(){
       const {ym,rows}=monthRows();
-      const lines=[["日期","派送單數","已簽收","運費","雜費","合計"].map(csvCell).join(",")];
-      rows.forEach(r=>lines.push([r.date,r.count,r.signed,r.amount,r.exp,r.amount+r.exp].map(csvCell).join(",")));
-      const tot=rows.reduce((t,r)=>({count:t.count+r.count,signed:t.signed+r.signed,amount:t.amount+r.amount,exp:t.exp+r.exp}),{count:0,signed:0,amount:0,exp:0});
-      lines.push(["全月合計",tot.count,tot.signed,tot.amount,tot.exp,tot.amount+tot.exp].map(csvCell).join(","));
+      const isAdmin=currentUser.role==="admin";
+      const allOrders=state.orders.filter(o=>(o.date||"").startsWith(ym));
+      const allCount=allOrders.length;
+      const allExp=allOrders.reduce((sum,o)=>{const ex=o.expenses||{};return sum+(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);},0);
+      const perOrder=allCount?allExp/allCount:0;
+      const lines=[];
+      lines.push(["月份",ym].map(csvCell).join(","));
+      lines.push(["全體司機每月總單數",allCount].map(csvCell).join(","));
+      lines.push(["全體司機總雜費",allExp.toFixed(2)].map(csvCell).join(","));
+      lines.push(["每單分攤雜費",perOrder.toFixed(2)].map(csvCell).join(","));
       lines.push("");
-      lines.push(["司機","派送單數","運費","自己雜費","分攤雜費","多除少補","應得"].map(csvCell).join(","));
-      const perOrderCsv=tot.count?tot.exp/tot.count:0;
+      lines.push(["日期","派送單數","已簽收","運費","雜費","附加費","合計"].map(csvCell).join(","));
+      rows.forEach(r=>lines.push([r.date,r.count,r.signed,r.amount,r.exp,r.surcharge||0,r.amount+r.exp+(r.surcharge||0)].map(csvCell).join(",")));
+      const tot=rows.reduce((t,r)=>({count:t.count+r.count,signed:t.signed+r.signed,amount:t.amount+r.amount,exp:t.exp+r.exp,surcharge:t.surcharge+(r.surcharge||0)}),{count:0,signed:0,amount:0,exp:0,surcharge:0});
+      lines.push([(isAdmin?"全月合計":"本人全月合計"),tot.count,tot.signed,tot.amount,tot.exp,tot.surcharge,tot.amount+tot.exp+tot.surcharge].map(csvCell).join(","));
+      lines.push("");
+      lines.push(["司機","派送單數","運費","自己雜費","附加費","分攤雜費","多除少補","實際應得"].map(csvCell).join(","));
       const byDrv={};
-      state.orders.filter(o=>(o.date||"").startsWith(ym)).forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
-        if(!byDrv[o.driverId])byDrv[o.driverId]={count:0,amount:0,exp:0};
-        byDrv[o.driverId].count++;byDrv[o.driverId].amount+=Number(o.amount)||0;byDrv[o.driverId].exp+=exp;});
-      Object.entries(byDrv).forEach(([id,r])=>{const drv=state.users.find(u=>u.id===id);const share=r.count*perOrderCsv;
-        lines.push([drv?drv.name:id,r.count,r.amount,r.exp,share.toFixed(2),(r.exp-share).toFixed(2),(r.amount+r.exp-share).toFixed(2)].map(csvCell).join(","));});
+      allOrders.forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
+        if(!byDrv[o.driverId])byDrv[o.driverId]={count:0,amount:0,exp:0,surcharge:0};
+        byDrv[o.driverId].count++;byDrv[o.driverId].amount+=Number(o.amount)||0;byDrv[o.driverId].exp+=exp;byDrv[o.driverId].surcharge+=Number(o.surcharge)||0;});
+      Object.entries(byDrv).filter(([id])=>isAdmin||id===currentUser.id).forEach(([id,r])=>{const drv=state.users.find(u=>u.id===id);const share=r.count*perOrder;
+        lines.push([drv?drv.name:id,r.count,r.amount,r.exp,r.surcharge,share.toFixed(2),(r.exp-share).toFixed(2),(r.amount+r.exp+r.surcharge-share).toFixed(2)].map(csvCell).join(","));});
       const blob=new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8;"});
-      const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`每月統計_${ym}.csv`; a.click();
+      const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`每月統計_${ym}${isAdmin?"":"_"+currentUser.name}.csv`; a.click();
     }
 
     function csvCell(v) {
       let s = String(v ?? "");
-      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // 防 Excel 公式注入
+      if (/^[=+@\t\r]/.test(s) || (/^-/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = "'" + s; // 防公式注入，負數除外
       return `"${s.replace(/"/g, '""')}"`;
     }
 
@@ -845,7 +871,7 @@
       const headers = [
         "訂單ID","單號","日期","分店","司機ID","司機名稱","件數","運費",
         "隧道費","泊車費","其他雜費","雜費合計","總結算","狀態",
-        "簽收人","簽收時間","建立時間","相片數量","備註1","備註2","備註3"
+        "簽收人","簽收時間","建立時間","相片數量","附加費","備註2","備註3"
       ];
       const rows = state.orders.map(o => {
         const drv = state.users.find(u => u.id === o.driverId);
@@ -859,7 +885,7 @@
         return [
           o.id, o.code, o.date, o.store, o.driverId, drv ? drv.name : o.driverId,
           o.qty, o.amount, tunnel, parking, other, expTotal, total, o.status,
-          o.signedBy || "", o.signedAt || "", o.createdAt || "", photoCount, "", "", ""
+          o.signedBy || "", o.signedAt || "", o.createdAt || "", photoCount, o.surcharge || 0, "", ""
         ].map(csvCell).join(",");
       });
       const blob = new Blob(["\uFEFF" + headers.map(csvCell).join(",") + "\n" + rows.join("\n")], { type: "text/csv;charset=utf-8;" });
@@ -918,7 +944,7 @@
                   <div><strong>${escapeHtml(o.code)}</strong> · ${escapeHtml(o.store)}</div>
                   ${statusBadge}
                 </div>
-                <div class="muted" style="margin-top:4px;">${escapeHtml(o.date)} ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)} ｜ ${escapeHtml(o.qty)}件 ｜ 運費 $${escapeHtml(o.amount)} ｜ 雜費 $${expTotal}</div>${o.address?`<div class="muted">${escapeHtml(o.address)}</div>`:""}
+                <div class="muted" style="margin-top:4px;">${escapeHtml(o.date)} ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)} ｜ ${escapeHtml(o.qty)}件 ｜ 運費 $${escapeHtml(o.amount)} ｜ 雜費 $${expTotal}${o.surcharge?` ｜ 附加費 $${escapeHtml(o.surcharge)}`:""}</div>${o.address?`<div class="muted">${escapeHtml(o.address)}</div>`:""}
                 ${thumbs}
                 <div style="margin-top:8px;">
                   <button class="warn sm" onclick="openSignModal('${escapeAttr(o.id)}')">${o.status === "signed" ? "修改簽收／相片" : "簽收／上傳相片"}</button>
