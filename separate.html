@@ -40,8 +40,8 @@
     .photo-del { position:absolute; top:4px; right:4px; width:auto; margin:0; padding:2px 7px; font-size:.75rem; border-radius:999px; background:rgba(185,28,28,.92); }
     .modal-backdrop { position:fixed; inset:0; background:rgba(17,24,39,.62); display:flex; align-items:center; justify-content:center; padding:14px; z-index:999; }
     .modal-card { width:100%; max-width:560px; max-height:90vh; overflow:auto; background:#fff; border-radius:16px; padding:18px; box-shadow:0 16px 40px rgba(0,0,0,.28); }
-    .pin-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 0; border-bottom:1px solid var(--line); }
-    .pin-row input { width:120px; padding:8px 10px; }
+    .account-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 0; border-bottom:1px solid var(--line); }
+    .account-row .muted { flex:1; }
     .log { background:#111827; color:#a7f3d0; border-radius:12px; padding:10px 12px; font-size:.78rem; white-space:pre-wrap; max-height:160px; overflow:auto; }
   </style>
 </head>
@@ -52,14 +52,19 @@
       <div class="topbar" style="margin-bottom:8px;">
         <div>
           <h2 style="margin:0;color:var(--brand);">東潤物流 司機版</h2>
-          <div class="muted">請選擇帳號並輸入 PIN</div>
+          <div class="muted">請輸入帳號名同密碼</div>
         </div>
-        <span id="loginSyncBadge" class="badge">檢查中...</span>
+        <span id="loginSyncBadge" class="badge">請登入</span>
       </div>
-      <label>選擇帳號</label>
-      <select id="loginUser"></select>
-      <label>PIN 碼</label>
-      <input id="loginPin" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password" placeholder="輸入 PIN" />
+      <label>帳號名</label>
+      <input id="loginUser" list="loginUserList" autocomplete="username" placeholder="例如 管理員" />
+      <datalist id="loginUserList">
+        <option value="管理員"></option>
+        <option value="雄"></option>
+        <option value="兆峰"></option>
+      </datalist>
+      <label>密碼</label>
+      <input id="loginPassword" type="password" autocomplete="current-password" placeholder="輸入密碼（最少 6 位）" />
       <button onclick="login()">登入</button>
     </div>
 
@@ -77,6 +82,14 @@
             <button class="err sm" onclick="logout()">登出</button>
           </div>
         </div>
+        <details style="margin-top:10px;">
+          <summary class="muted" style="cursor:pointer;font-weight:700;">更改我的密碼</summary>
+          <div class="row">
+            <div><label>新密碼（最少 6 位）</label><input id="myNewPassword" type="password" autocomplete="new-password" placeholder="輸入新密碼" /></div>
+            <div><label>再輸入一次</label><input id="myNewPassword2" type="password" autocomplete="new-password" placeholder="確認新密碼" /></div>
+          </div>
+          <button class="sec" onclick="changeMyPassword()">更改我的密碼</button>
+        </details>
         <div class="tabs">
           <button id="tabToday" onclick="switchMode('today')">今日行程</button>
           <button id="tabMonth" class="sec" onclick="switchMode('month')">每月統計</button>
@@ -180,17 +193,17 @@
         <label>派單日期</label>
         <input id="waDate" type="date" />
         <label>貼上派單內容</label>
-        <textarea id="waInput" placeholder="TY-201, 一田 沙田, 12, 阿明&#10;TY-202, 惠康 葵芳, 8, 強哥"></textarea>
+        <textarea id="waInput" placeholder="TY-201, 一田 沙田, 12, 雄&#10;TY-202, 惠康 葵芳, 8, 兆峰"></textarea>
         <button onclick="importWhatsApp()">匯入並自動去重</button>
 
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
-        <h3 style="margin:0 0 6px;">帳戶與 PIN 管理</h3>
-        <div id="pinManageList"></div>
-        <button class="ok" onclick="savePins()">儲存 PIN 並同步雲端</button>
+        <h3 style="margin:0 0 6px;">帳戶管理</h3>
+        <div class="muted" style="margin-bottom:6px;">密碼由 Firebase 保管，唔存喺資料庫；司機忘記密碼要喺 Firebase Console 重設。</div>
+        <div id="accountManageList"></div>
 
         <div class="row" style="margin-top:12px;">
           <div><label>新增司機姓名</label><input id="newDriverName" placeholder="例如 阿華" /></div>
-          <div><label>司機 PIN</label><input id="newDriverPin" type="text" inputmode="numeric" maxlength="8" placeholder="例如 4444" /></div>
+          <div><label>司機初始密碼（最少 6 位）</label><input id="newDriverPassword" type="password" autocomplete="new-password" placeholder="設定初始密碼" /></div>
         </div>
         <button class="sec" onclick="addDriver()">新增司機</button>
 
@@ -287,13 +300,16 @@
   </div>
 
   <script>
+    const FIREBASE_API_KEY = "AIzaSyAKvE_goeg2P2BwkXsX9rLY_uPVmzlhnEU";
+    const FIREBASE_AUTH_DOMAIN = "tung-yun-logistics.firebaseapp.com";
     const DB_URL = "https://tung-yun-logistics-default-rtdb.asia-southeast1.firebasedatabase.app";
     const LOCAL_KEY = "tung_yun_logistics_prod_data";
+    const SESSION_KEY = "tung_yun_logistics_session";
+    // 預設帳號只係雲端無資料時嘅後備名單，密碼喺 Firebase Authentication，唔存喺呢度
     const DEFAULT_USERS = [
-      { id: "admin", name: "管理員", role: "admin", pin: "8888" },
-      { id: "ming",  name: "阿明",   role: "driver", pin: "1111" },
-      { id: "keung", name: "強哥",   role: "driver", pin: "2222" },
-      { id: "ho",    name: "阿豪",   role: "driver", pin: "3333" }
+      { id: "admin", name: "管理員", role: "admin" },
+      { id: "hung", name: "雄", role: "driver" },
+      { id: "siufung", name: "兆峰", role: "driver" }
     ];
 
     let state = { users: DEFAULT_USERS.slice(), orders: [] };
@@ -304,6 +320,8 @@
     let pendingSync = false;      // 有本機改動未成功上傳
     let loginFails = {}; // 每帳號獨立計
     let loginLockedUntil = {};
+    let authSession = null; // { name, uid, idToken, refreshToken, expiresAt }
+    let lastLoadHadPin = false;
 
     function logMsg(t) {
       const b = document.getElementById("logBox");
@@ -341,7 +359,14 @@
       if (el) el.textContent = `MOQ $200（包 10 件/紮）→ 預計運費 $${rate} + 雜費 $${t + p + o} + 附加費 $${sur} = $${rate + t + p + o + sur}`;
     }
 
+    function stripPins(users) {
+      let had = false;
+      (Array.isArray(users) ? users : []).forEach(u => { if (u && "pin" in u) { delete u.pin; had = true; } });
+      return had;
+    }
+
     function saveLocal() {
+      stripPins(state.users);
       try { localStorage.setItem(LOCAL_KEY, JSON.stringify(state)); return true; }
       catch (e) { logMsg("本機儲存失敗（可能相片太多塞爆 localStorage）"); return false; }
     }
@@ -361,10 +386,92 @@
       if (logCard) logCard.classList.toggle("hidden", !isAdmin);
     }
 
-    async function pushCloud() {
-      saveLocal();
+    // 帳號名 -> 登入電郵（確定性衍生，新增司機唔使改 code）
+    function emailForName(name) {
+      const bytes = new TextEncoder().encode(String(name).trim());
+      let bin = "";
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      const b64url = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      return "u" + b64url + "@" + FIREBASE_AUTH_DOMAIN;
+    }
+
+    async function authRequest(endpoint, body) {
+      const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:${endpoint}?key=${FIREBASE_API_KEY}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const err = new Error((d && d.error && d.error.message) || ("HTTP " + r.status));
+        err.status = r.status;
+        throw err;
+      }
+      return d;
+    }
+
+    function persistSession() {
       try {
-        const r = await fetch(`${DB_URL}/state.json`, {
+        if (authSession && authSession.refreshToken) {
+          localStorage.setItem(SESSION_KEY, JSON.stringify({ name: authSession.name, uid: authSession.uid, refreshToken: authSession.refreshToken }));
+        } else {
+          localStorage.removeItem(SESSION_KEY);
+        }
+      } catch (e) {}
+    }
+
+    function clearSession() {
+      authSession = null;
+      try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+    }
+
+    async function refreshAuth() {
+      if (!authSession || !authSession.refreshToken) throw new Error("NO_SESSION");
+      const r = await fetch(`https://securetoken.googleapis.com/v1/token?key=${FIREBASE_API_KEY}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(authSession.refreshToken)
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const err = new Error((d && d.error && d.error.message) || ("HTTP " + r.status));
+        err.status = r.status;
+        throw err;
+      }
+      authSession.idToken = d.id_token;
+      authSession.refreshToken = d.refresh_token || authSession.refreshToken;
+      authSession.uid = d.user_id || authSession.uid;
+      authSession.expiresAt = Date.now() + (Number(d.expires_in) || 3600) * 1000;
+      persistSession();
+      return authSession.idToken;
+    }
+
+    async function ensureIdToken(force) {
+      if (!authSession) throw new Error("NO_SESSION");
+      if (!force && authSession.idToken && authSession.expiresAt - Date.now() > 60000) return authSession.idToken;
+      return refreshAuth();
+    }
+
+    async function dbFetch(path, options, retry) {
+      const token = await ensureIdToken(false);
+      const r = await fetch(`${DB_URL}/${path}?auth=${encodeURIComponent(token)}`, options || {});
+      if (r.status === 401 && retry !== false) {
+        await refreshAuth();
+        return dbFetch(path, options, false);
+      }
+      return r;
+    }
+
+    async function pushCloud() {
+      stripPins(state.users);
+      saveLocal();
+      if (!authSession) {
+        pendingSync = true;
+        setSyncBadge(false, "未登入，改動只存本機");
+        return false;
+      }
+      try {
+        const r = await dbFetch("state.json", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(state)
@@ -382,49 +489,53 @@
     }
 
     async function pullCloud() {
+      if (!authSession) return false; // 未登入唔 fetch state
       // 有未上傳改動時唔好 pull，否則會用雲端舊資料覆寫本機新資料
       if (pendingSync) {
         logMsg("有未上傳改動，先重試上傳，唔直接拉取雲端");
         return pushCloud();
       }
+      let ok = false;
       try {
-        const r = await fetch(`${DB_URL}/state.json`);
+        const r = await dbFetch("state.json");
         if (!r.ok) throw new Error("HTTP " + r.status);
         const d = await r.json();
         if (d && typeof d === "object") {
-          state.users = Array.isArray(d.users) && d.users.length ? d.users : DEFAULT_USERS.slice();
+          state.users = Array.isArray(d.users) && d.users.length ? d.users : DEFAULT_USERS.map(u => ({ ...u }));
           state.orders = Array.isArray(d.orders) ? d.orders : [];
           setSyncBadge(true, "雲端已同步");
         } else {
-          state.users = DEFAULT_USERS.slice();
+          state.users = DEFAULT_USERS.map(u => ({ ...u }));
+          state.orders = [];
           setSyncBadge(true, "雲端就緒");
         }
+        lastLoadHadPin = stripPins(state.users);
+        ok = true;
       } catch (e) {
         setSyncBadge(false, "離線模式");
         logMsg("雲端讀取失敗，使用本機資料");
       }
       saveLocal();
       fillUsers();
-      renderPinManager();
+      renderAccountManager();
       renderAll();
+      return ok;
     }
 
     async function syncNow() {
+      if (!authSession) { alert("請先登入"); return; }
       if (pendingSync) { await pushCloud(); renderAll(); }
       else await pullCloud();
     }
-    window.addEventListener("online", () => { if (pendingSync) pushCloud(); });
+    window.addEventListener("online", () => { if (authSession && pendingSync) pushCloud(); });
 
     function fillUsers() {
-      const loginSel = document.getElementById("loginUser");
-      const drvSel = document.getElementById("oDriver");
-      if (loginSel) {
-        const prev = loginSel.value;
-        loginSel.innerHTML = state.users
-          .map(u => `<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}（${u.role === "admin" ? "管理員" : "司機"}）</option>`)
-          .join("");
-        if (prev && state.users.some(u => u.id === prev)) loginSel.value = prev;
+      const list = document.getElementById("loginUserList");
+      if (list) {
+        const names = [...new Set([...DEFAULT_USERS.map(u => u.name), ...state.users.map(u => u.name)])];
+        list.innerHTML = names.map(n => `<option value="${escapeAttr(n)}"></option>`).join("");
       }
+      const drvSel = document.getElementById("oDriver");
       if (drvSel) {
         const prevDrv = drvSel.value;
         const drivers = state.users.filter(u => u.role === "driver");
@@ -433,92 +544,106 @@
       }
     }
 
-    function renderPinManager() {
-      const box = document.getElementById("pinManageList");
+    function renderAccountManager() {
+      const box = document.getElementById("accountManageList");
       if (!box) return;
       box.innerHTML = state.users.map(u => {
         const delBtn = u.role === "driver"
           ? `<button type="button" class="err sm" onclick="removeDriver('${escapeAttr(u.id)}')">移除</button>`
           : "";
         return `
-          <div class="pin-row">
+          <div class="account-row">
             <div style="flex:1;min-width:120px;"><strong>${escapeHtml(u.name)}</strong> <span class="muted">(${u.role === "admin" ? "管理員" : "司機"})</span></div>
-            <input type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" data-pin-id="${escapeAttr(u.id)}" value="${escapeAttr(String(u.pin || ""))}" />
             ${delBtn}
           </div>
         `;
       }).join("");
     }
 
-    function addDriver() {
+    async function addDriver() {
       if (!currentUser || currentUser.role !== "admin") return;
       const name = (document.getElementById("newDriverName")?.value || "").trim();
-      const pin = (document.getElementById("newDriverPin")?.value || "").trim();
-      if (!name || !/^\d{4,8}$/.test(pin)) {
-        alert("請輸入司機姓名及 4 至 8 位數字 PIN");
+      const password = document.getElementById("newDriverPassword")?.value || "";
+      if (!name || password.length < 6) {
+        alert("請輸入司機姓名及最少 6 位初始密碼");
         return;
       }
       if (state.users.some(u => u.name === name)) { alert("已有同名帳號，請用唔同名稱（匯入靠司機名配對）"); return; }
-      const id = "drv_" + Date.now().toString(36);
-      state.users.push({ id, name, role: "driver", pin });
+      let uid;
+      try {
+        const d = await authRequest("signUp", { email: emailForName(name), password, returnSecureToken: true });
+        uid = d.localId;
+      } catch (e) {
+        alert(String(e.message || "").includes("EMAIL_EXISTS")
+          ? "呢個帳號名已經有登入帳號，請用唔同名稱，或者喺 Firebase Console 處理舊帳號"
+          : "建立登入帳號失敗，請檢查網絡再試");
+        return;
+      }
+      try {
+        const r = await dbFetch(`allowedUsers/${encodeURIComponent(uid)}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, role: "driver" })
+        });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+      } catch (e) {
+        logMsg(`新增司機 ${name} 白名單寫入失敗，鎖 Rules 前要補返`);
+      }
+      state.users.push({ id: uid, name, role: "driver", authUid: uid });
       document.getElementById("newDriverName").value = "";
-      document.getElementById("newDriverPin").value = "";
+      document.getElementById("newDriverPassword").value = "";
       fillUsers();
-      renderPinManager();
+      renderAccountManager();
       pushCloud();
       logMsg(`已新增司機 ${name}`);
-      alert(`已新增司機「${name}」`);
+      alert(`已新增司機「${name}」，請私下將初始密碼話畀佢知`);
     }
 
-    function removeDriver(id) {
+    async function removeDriver(id) {
       if (!currentUser || currentUser.role !== "admin") return;
       const target = state.users.find(u => u.id === id && u.role === "driver");
       if (!target) return;
       const assigned = state.orders.filter(o => o.driverId === id).length;
-      if (!confirm(`確定移除司機「${target.name}」？${assigned ? `佢名下仲有 ${assigned} 張單，移除後嗰啲單會顯示司機ID。` : ""}`)) return;
+      if (!confirm(`確定移除司機「${target.name}」？${assigned ? `佢名下仲有 ${assigned} 張單，移除後嗰啲單會顯示司機ID。` : ""}移除後佢將登入唔到。`)) return;
+      if (target.authUid) {
+        try {
+          await dbFetch(`allowedUsers/${encodeURIComponent(target.authUid)}.json`, { method: "DELETE" });
+        } catch (e) {
+          logMsg(`移除司機 ${target.name} 白名單刪除失敗，鎖 Rules 後要喺 Console 補刪`);
+        }
+      }
       state.users = state.users.filter(u => u.id !== id);
       fillUsers();
-      renderPinManager();
+      renderAccountManager();
       pushCloud();
       logMsg(`已移除司機 ${target.name}`);
     }
 
-    function savePins() {
-      if (!currentUser || currentUser.role !== "admin") return;
-      const updates = [];
-      let invalid = "";
-      document.querySelectorAll("[data-pin-id]").forEach(inp => {
-        const id = inp.getAttribute("data-pin-id");
-        const val = inp.value.trim();
-        const u = state.users.find(x => x.id === id);
-        if (!u) return;
-        if (!/^\d{4,8}$/.test(val)) invalid = u.name;
-        else updates.push([u, val]);
-      });
-      if (invalid) { alert(`「${invalid}」嘅 PIN 必須係 4 至 8 位數字，未儲存任何更改`); return; }
-      updates.forEach(([u, val]) => { u.pin = val; });
-      pushCloud();
-      logMsg("已更新帳號 PIN 並同步雲端");
-      alert("PIN 已儲存");
+    async function changeMyPassword() {
+      if (!currentUser || !authSession) { alert("請先登入"); return; }
+      const pw = document.getElementById("myNewPassword")?.value || "";
+      const pw2 = document.getElementById("myNewPassword2")?.value || "";
+      if (pw.length < 6) { alert("新密碼最少 6 位"); return; }
+      if (pw !== pw2) { alert("兩次輸入嘅新密碼唔一樣"); return; }
+      try {
+        const token = await ensureIdToken(false);
+        const d = await authRequest("update", { idToken: token, password: pw, returnSecureToken: true });
+        if (d.idToken) {
+          authSession.idToken = d.idToken;
+          authSession.refreshToken = d.refreshToken || authSession.refreshToken;
+          authSession.expiresAt = Date.now() + (Number(d.expiresIn) || 3600) * 1000;
+          persistSession();
+        }
+        document.getElementById("myNewPassword").value = "";
+        document.getElementById("myNewPassword2").value = "";
+        alert("密碼已更改，下次登入用新密碼");
+      } catch (e) {
+        alert("改密碼失敗，請重新登入後再試");
+      }
     }
 
-    function login() {
-      const id = document.getElementById("loginUser").value;
-      if (Date.now() < (loginLockedUntil[id] || 0)) {
-        alert(`呢個帳號登入失敗次數太多，請等 ${Math.ceil((loginLockedUntil[id] - Date.now()) / 1000)} 秒再試`);
-        return;
-      }
-      const pin = document.getElementById("loginPin").value.trim();
-      const u = state.users.find(x => x.id === id && String(x.pin) === pin);
-      if (!u) {
-        loginFails[id] = (loginFails[id] || 0) + 1;
-        if (loginFails[id] >= 5) { loginLockedUntil[id] = Date.now() + 30000; loginFails[id] = 0; }
-        alert("帳號或 PIN 碼錯誤");
-        return;
-      }
-      loginFails[id] = 0;
+    function showApp(u) {
       currentUser = u;
-      document.getElementById("loginPin").value = "";
       document.getElementById("loginCard").classList.add("hidden");
       document.getElementById("appCard").classList.remove("hidden");
       document.getElementById("userBadge").textContent = `${u.name}（${u.role === "admin" ? "管理員" : "司機"}）`;
@@ -530,17 +655,100 @@
       document.getElementById("monthPicker").value = hkDateKey().slice(0,7);
       document.getElementById("tabStores").classList.toggle("hidden", u.role !== "admin");
       syncLogVisibility();
-      renderPinManager();
+      renderAccountManager();
       switchMode("today");
       logMsg(`${u.name} 登入成功`);
     }
 
+    // 登入成功後：對應 state 帳號、寫白名單、入主畫面。搵唔到同名帳號就拒絕。
+    async function enterApp(name) {
+      await pullCloud();
+      const u = state.users.find(x => x.name === name);
+      if (!u) {
+        clearSession();
+        currentUser = null;
+        setSyncBadge(false, "請登入");
+        alert("帳號名或密碼錯誤");
+        return false;
+      }
+      const needPush = lastLoadHadPin || u.authUid !== authSession.uid;
+      u.authUid = authSession.uid;
+      try {
+        await dbFetch(`allowedUsers/${encodeURIComponent(authSession.uid)}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: u.name, role: u.role })
+        });
+      } catch (e) { /* 鎖 Rules 後司機寫唔到白名單係正常，唔阻登入 */ }
+      showApp(u);
+      if (needPush) pushCloud();
+      return true;
+    }
+
+    async function login() {
+      const name = (document.getElementById("loginUser").value || "").trim();
+      const password = document.getElementById("loginPassword").value || "";
+      if (!name || password.length < 6) { alert("請輸入帳號名同最少 6 位密碼"); return; }
+      if (Date.now() < (loginLockedUntil[name] || 0)) {
+        alert(`呢個帳號登入失敗次數太多，請等 ${Math.ceil((loginLockedUntil[name] - Date.now()) / 1000)} 秒再試`);
+        return;
+      }
+      let d;
+      try {
+        d = await authRequest("signInWithPassword", { email: emailForName(name), password, returnSecureToken: true });
+      } catch (e) {
+        loginFails[name] = (loginFails[name] || 0) + 1;
+        if (loginFails[name] >= 5) { loginLockedUntil[name] = Date.now() + 30000; loginFails[name] = 0; }
+        alert("帳號名或密碼錯誤");
+        return;
+      }
+      loginFails[name] = 0;
+      authSession = {
+        name,
+        uid: d.localId,
+        idToken: d.idToken,
+        refreshToken: d.refreshToken,
+        expiresAt: Date.now() + (Number(d.expiresIn) || 3600) * 1000
+      };
+      persistSession();
+      document.getElementById("loginPassword").value = "";
+      await enterApp(name);
+    }
+
+    async function restoreSession() {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e) {}
+      if (!saved || !saved.refreshToken || !saved.name) {
+        setSyncBadge(false, "請登入");
+        return;
+      }
+      authSession = { name: saved.name, uid: saved.uid || "", idToken: "", refreshToken: saved.refreshToken, expiresAt: 0 };
+      setSyncBadge(false, "恢復登入中...");
+      try {
+        await refreshAuth();
+      } catch (e) {
+        if (e.status === 400 || e.status === 401) clearSession();
+        else authSession = null; // 離線：保留已存 session，下次開再試
+        setSyncBadge(false, "請登入");
+        return;
+      }
+      await enterApp(saved.name);
+    }
+
     function logout() {
       currentUser = null;
+      clearSession();
+      pendingSync = false;
+      state = { users: DEFAULT_USERS.map(u => ({ ...u })), orders: [] };
+      try { localStorage.removeItem(LOCAL_KEY); } catch (e) {}
       closeSignModal();
       syncLogVisibility();
+      fillUsers();
+      renderAccountManager();
+      document.getElementById("loginPassword").value = "";
       document.getElementById("appCard").classList.add("hidden");
       document.getElementById("loginCard").classList.remove("hidden");
+      setSyncBadge(false, "請登入");
     }
 
     function switchMode(mode) {
@@ -590,7 +798,7 @@
       const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
       const date = document.getElementById("oDate").value || hkDateKey();
       const store = document.getElementById("oStore").value.trim() || "未填分店";
-      const driverId = document.getElementById("oDriver").value || "ming";
+      const driverId = document.getElementById("oDriver").value || "";
       const qty = Math.max(1, Number(document.getElementById("oQty").value) || 1);
       const expenses = {
         tunnel: Math.max(0, Number(document.getElementById("oTunnel").value) || 0),
@@ -1061,13 +1269,14 @@
     try {
       const cached = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null");
       if (cached && typeof cached === "object") {
-        state.users = Array.isArray(cached.users) && cached.users.length ? cached.users : DEFAULT_USERS.slice();
+        state.users = Array.isArray(cached.users) && cached.users.length ? cached.users : DEFAULT_USERS.map(u => ({ ...u }));
         state.orders = Array.isArray(cached.orders) ? cached.orders : [];
+        stripPins(state.users);
       }
     } catch (e) {}
     fillUsers();
-    renderPinManager();
-    pullCloud();
+    renderAccountManager();
+    restoreSession();
   </script>
 </body>
 </html>
