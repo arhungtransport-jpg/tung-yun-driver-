@@ -246,6 +246,46 @@
     </div>
   </div>
 
+  <div id="editModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="topbar" style="margin-bottom:8px;">
+        <h3 style="margin:0;">修改訂單（管理員）</h3>
+        <button class="sec sm" onclick="closeEditModal()">關閉</button>
+      </div>
+      <div class="row">
+        <div><label>單號</label><input id="eCode" /></div>
+        <div><label>日期</label><input id="eDate" type="date" /></div>
+      </div>
+      <label>分店／地點</label><input id="eStore" />
+      <label>地址</label><input id="eAddress" />
+      <div class="row">
+        <div><label>件數（運費自動重計）</label><input id="eQty" type="number" min="1" /></div>
+        <div><label>司機</label><select id="eDriver"></select></div>
+        <div><label>附加費 ($)</label><input id="eSurcharge" type="number" min="0" /></div>
+      </div>
+      <div class="row">
+        <div><label>隧道費 ($)</label><input id="eTunnel" type="number" min="0" /></div>
+        <div><label>泊車費 ($)</label><input id="eParking" type="number" min="0" /></div>
+        <div><label>其他雜費 ($)</label><input id="eOther" type="number" min="0" /></div>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button class="ok" onclick="saveEditOrder()">儲存修改並同步</button>
+        <button class="sec" onclick="closeEditModal()">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="deleteModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3 style="margin-top:0;">刪除訂單</h3>
+      <div id="deleteMeta" class="muted"></div>
+      <div class="row" style="margin-top:14px;">
+        <button class="warn" onclick="confirmDeleteOrder()">確定刪除</button>
+        <button class="sec" onclick="closeDeleteModal()">取消</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const DB_URL = "https://tung-yun-logistics-default-rtdb.asia-southeast1.firebasedatabase.app";
     const LOCAL_KEY = "tung_yun_logistics_prod_data";
@@ -584,6 +624,67 @@
       logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
     }
 
+
+    let editingOrderId = null;
+    function openEditModal(orderId){
+      if(!currentUser||currentUser.role!=="admin") return;
+      const o=state.orders.find(x=>x.id===orderId); if(!o) return;
+      editingOrderId=orderId;
+      const ex=o.expenses||{};
+      document.getElementById("eCode").value=o.code||"";
+      document.getElementById("eDate").value=o.date||hkDateKey();
+      document.getElementById("eStore").value=o.store||"";
+      document.getElementById("eAddress").value=o.address||"";
+      document.getElementById("eQty").value=o.qty||1;
+      document.getElementById("eSurcharge").value=o.surcharge||0;
+      document.getElementById("eTunnel").value=ex.tunnel||0;
+      document.getElementById("eParking").value=ex.parking||0;
+      document.getElementById("eOther").value=ex.other||0;
+      const sel=document.getElementById("eDriver");
+      sel.innerHTML=state.users.filter(u=>u.role==="driver").map(u=>`<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}</option>`).join("");
+      sel.value=o.driverId;
+      document.getElementById("editModal").classList.remove("hidden");
+    }
+    function closeEditModal(){ document.getElementById("editModal").classList.add("hidden"); editingOrderId=null; }
+    async function saveEditOrder(){
+      if(!currentUser||currentUser.role!=="admin") return;
+      const o=state.orders.find(x=>x.id===editingOrderId); if(!o) return;
+      const code=document.getElementById("eCode").value.trim();
+      if(!code){ alert("單號唔可以空白"); return; }
+      if(state.orders.some(x=>x.id!==o.id&&x.code===code)){ alert(`單號「${code}」已被另一張單用緊`); return; }
+      o.code=code;
+      o.date=document.getElementById("eDate").value||o.date;
+      o.store=document.getElementById("eStore").value.trim()||o.store;
+      o.address=document.getElementById("eAddress").value.trim();
+      o.qty=Math.max(1,Number(document.getElementById("eQty").value)||1);
+      o.amount=calcRate(o.qty);
+      o.driverId=document.getElementById("eDriver").value||o.driverId;
+      o.surcharge=Math.max(0,Number(document.getElementById("eSurcharge").value)||0);
+      o.expenses={tunnel:Math.max(0,Number(document.getElementById("eTunnel").value)||0),parking:Math.max(0,Number(document.getElementById("eParking").value)||0),other:Math.max(0,Number(document.getElementById("eOther").value)||0)};
+      closeEditModal(); renderAll(); renderMonth();
+      const ok=await pushCloud();
+      logMsg(`已修改訂單 ${o.code}`);
+      if(!ok) alert("已修改並存喺本機，但未同步到雲端。恢復網絡後撳「立即同步」。");
+    }
+    let deletingOrderId = null;
+    function deleteOrder(orderId){
+      if(!currentUser||currentUser.role!=="admin") return;
+      const o=state.orders.find(x=>x.id===orderId); if(!o) return;
+      deletingOrderId=orderId;
+      document.getElementById("deleteMeta").textContent=`確定刪除訂單「${o.code} · ${o.store}」？`+(o.status==="signed"?"呢張單已簽收，刪除後簽收紀錄同相片會一齊冇晒。":"")+"刪除後唔可以復原。";
+      document.getElementById("deleteModal").classList.remove("hidden");
+    }
+    function closeDeleteModal(){ document.getElementById("deleteModal").classList.add("hidden"); deletingOrderId=null; }
+    async function confirmDeleteOrder(){
+      if(!currentUser||currentUser.role!=="admin"||!deletingOrderId) return;
+      const o=state.orders.find(x=>x.id===deletingOrderId); if(!o){ closeDeleteModal(); return; }
+      state.orders=state.orders.filter(x=>x.id!==deletingOrderId);
+      closeDeleteModal();
+      renderAll(); renderMonth();
+      const ok=await pushCloud();
+      logMsg(`已刪除訂單 ${o.code}`);
+      if(!ok) alert("已刪除並存喺本機，但未同步到雲端。恢復網絡後撳「立即同步」。");
+    }
     function openSignModal(orderId) {
       const o = state.orders.find(x => x.id === orderId);
       if (!o) return;
@@ -948,6 +1049,7 @@
                 ${thumbs}
                 <div style="margin-top:8px;">
                   <button class="warn sm" onclick="openSignModal('${escapeAttr(o.id)}')">${o.status === "signed" ? "修改簽收／相片" : "簽收／上傳相片"}</button>
+                  ${isAdmin?`<button class="sec sm" onclick="openEditModal('${escapeAttr(o.id)}')">修改訂單</button> <button class="danger sm" onclick="deleteOrder('${escapeAttr(o.id)}')">刪除</button>`:""}
                 </div>
               </div>
             `;
