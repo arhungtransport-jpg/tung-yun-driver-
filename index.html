@@ -93,6 +93,7 @@
         <div class="tabs">
           <button id="tabToday" onclick="switchMode('today')">今日行程</button>
           <button id="tabMonth" class="sec" onclick="switchMode('month')">每月統計</button>
+          <button id="tabCustomer" class="sec hidden" onclick="switchMode('customer')">對客月結</button>
           <button id="tabOrders" class="sec" onclick="switchMode('orders')">全部派單</button>
           <button id="tabAdd" class="sec" onclick="switchMode('add')">新增訂單</button>
           <button id="tabStores" class="sec hidden" onclick="switchMode('stores')">分店剔選派單</button>
@@ -136,6 +137,19 @@
         <button class="sec" onclick="exportMonthCsv()">匯出本月統計 CSV</button>
       </div>
 
+
+      <!-- 對客月結（只有管理員睇到） -->
+      <div id="viewCustomer" class="card hidden">
+        <div class="topbar" style="margin-bottom:8px;">
+          <h3 style="margin:0;">對客月結（按客人）</h3>
+          <input id="customerMonthPicker" type="month" style="width:auto;padding:7px 10px;font-size:.88rem;" onchange="renderCustomer()" />
+        </div>
+        <div class="muted" style="margin-bottom:8px;">客人價 = 基本收費 $220（包10件）+ 超件每件 $10 + 附加費；隧道／泊車／其他雜費唔收客人（分攤版）。呢版只有管理員睇到，司機版唔會顯示。</div>
+        <div id="customerSummary" class="muted" style="margin-bottom:8px;"></div>
+        <div id="customerList"></div>
+        <button class="sec" onclick="exportCustomerCsv()">匯出對客月結 CSV</button>
+      </div>
+
       <!-- 新增訂單（嚴格分流） -->
       <div id="viewAdd" class="card hidden">
         <div id="adminAddPanel" class="hidden">
@@ -145,8 +159,11 @@
             <div><label>日期</label><input id="oDate" type="date" /></div>
           </div>
           <div class="row">
-            <div><label>客戶／分店</label><input id="oStore" placeholder="例如 惠康荃灣店" /></div>
+            <div><label>分店／地點</label><input id="oStore" placeholder="例如 惠康荃灣店" /></div>
             <div><label>負責司機</label><select id="oDriver"></select></div>
+          </div>
+          <div class="row">
+            <div><label>客人（對客月結用）</label><input id="oCustomer" list="customerNameList" placeholder="例如 百佳／客人名稱" /><datalist id="customerNameList"></datalist></div>
           </div>
           <div class="row">
             <div><label>件數／紮數</label><input id="oQty" type="number" min="1" value="10" oninput="previewCalc()" /></div>
@@ -175,6 +192,8 @@
           <div><label>派單日期</label><input id="storeDate" type="date" /></div>
           <div><label>全批司機</label><select id="storeDriverAll" onchange="applyStoreDriverAll()"></select></div>
         </div>
+        <label>全批客人（對客月結用）</label>
+        <input id="storeCustomer" list="customerNameList" placeholder="例如 百佳／客人名稱" />
         <label>搜尋分店</label>
         <input id="storeSearch" placeholder="例如 杏花新城 / HFCS / 256" oninput="renderStores()" />
         <div class="row" style="margin-top:8px;">
@@ -189,11 +208,11 @@
       <!-- 管理員工具 -->
       <div id="viewAdmin" class="card hidden">
         <h3 style="margin:0 0 6px;">WhatsApp 批次貼單匯入</h3>
-        <div class="muted" style="margin-bottom:6px;">格式：每行 <code>單號, 分店, 件數, 司機名</code></div>
+        <div class="muted" style="margin-bottom:6px;">格式：每行 <code>單號, 分店, 件數, 司機名, 客人（可選）</code></div>
         <label>派單日期</label>
         <input id="waDate" type="date" />
         <label>貼上派單內容</label>
-        <textarea id="waInput" placeholder="TY-201, 一田 沙田, 12, 雄&#10;TY-202, 惠康 葵芳, 8, 兆峰"></textarea>
+        <textarea id="waInput" placeholder="TY-201, 一田 沙田, 12, 雄, 百佳&#10;TY-202, 惠康 葵芳, 8, 兆峰, 百佳"></textarea>
         <button onclick="importWhatsApp()">匯入並自動去重</button>
 
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
@@ -270,6 +289,7 @@
         <div><label>日期</label><input id="eDate" type="date" /></div>
       </div>
       <label>分店／地點</label><input id="eStore" />
+      <label>客人（對客月結用）</label><input id="eCustomer" list="customerNameList" />
       <label>地址</label><input id="eAddress" />
       <div class="row">
         <div><label>件數（運費自動重計）</label><input id="eQty" type="number" min="1" /></div>
@@ -312,7 +332,7 @@
       { id: "siufung", name: "兆峰", role: "driver" }
     ];
 
-    let state = { users: DEFAULT_USERS.slice(), orders: [] };
+    let state = { users: DEFAULT_USERS.slice(), orders: [], customerPayments: {} };
     let currentUser = null;
     let currentMode = "today";
     let signingOrderId = null;
@@ -503,10 +523,12 @@
         if (d && typeof d === "object") {
           state.users = Array.isArray(d.users) && d.users.length ? d.users : DEFAULT_USERS.map(u => ({ ...u }));
           state.orders = Array.isArray(d.orders) ? d.orders : [];
+          state.customerPayments = (d.customerPayments && typeof d.customerPayments === "object" && !Array.isArray(d.customerPayments)) ? d.customerPayments : {};
           setSyncBadge(true, "雲端已同步");
         } else {
           state.users = DEFAULT_USERS.map(u => ({ ...u }));
           state.orders = [];
+          state.customerPayments = {};
           setSyncBadge(true, "雲端就緒");
         }
         lastLoadHadPin = stripPins(state.users);
@@ -653,7 +675,10 @@
       document.getElementById("waDate").value = hkDateKey();
       document.getElementById("storeDate").value = hkDateKey();
       document.getElementById("monthPicker").value = hkDateKey().slice(0,7);
+      document.getElementById("customerMonthPicker").value = hkDateKey().slice(0,7);
       document.getElementById("tabStores").classList.toggle("hidden", u.role !== "admin");
+      document.getElementById("tabCustomer").classList.toggle("hidden", u.role !== "admin");
+      if (u.role !== "admin") clearCustomerView();
       syncLogVisibility();
       renderAccountManager();
       switchMode("today");
@@ -739,7 +764,8 @@
       currentUser = null;
       clearSession();
       pendingSync = false;
-      state = { users: DEFAULT_USERS.map(u => ({ ...u })), orders: [] };
+      state = { users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {} };
+      clearCustomerView();
       try { localStorage.removeItem(LOCAL_KEY); } catch (e) {}
       closeSignModal();
       syncLogVisibility();
@@ -752,25 +778,29 @@
     }
 
     function switchMode(mode) {
-      currentMode = mode;
       const isAdmin = Boolean(currentUser && currentUser.role === "admin");
+      if (mode === "customer" && !isAdmin) mode = "today"; // 對客月結只有管理員
+      currentMode = mode;
 
-      ["today", "month", "orders", "add", "stores", "admin"].forEach(m => {
+      ["today", "month", "customer", "orders", "add", "stores", "admin"].forEach(m => {
         const btn = document.getElementById("tab" + m[0].toUpperCase() + m.slice(1));
         if (btn) btn.className = (m === mode) ? "" : "sec";
       });
       document.getElementById("tabAdmin").classList.toggle("hidden", !isAdmin);
       document.getElementById("tabStores").classList.toggle("hidden", !isAdmin);
+      document.getElementById("tabCustomer").classList.toggle("hidden", !isAdmin);
       syncLogVisibility();
 
       document.getElementById("viewOrders").classList.toggle("hidden", mode !== "today" && mode !== "orders");
       document.getElementById("viewAdd").classList.toggle("hidden", mode !== "add");
       document.getElementById("viewMonth").classList.toggle("hidden", mode !== "month");
       if (mode === "month") renderMonth();
+      document.getElementById("viewCustomer").classList.toggle("hidden", mode !== "customer" || !isAdmin);
+      if (mode === "customer" && isAdmin) renderCustomer();
       document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin" || !isAdmin);
       document.getElementById("viewStores").classList.toggle("hidden", mode !== "stores" || !isAdmin);
       if (mode === "stores" && isAdmin) renderStores();
-      document.getElementById("statsCard").classList.toggle("hidden", mode === "add" || mode === "admin" || mode === "stores" || mode === "month");
+      document.getElementById("statsCard").classList.toggle("hidden", mode === "add" || mode === "admin" || mode === "stores" || mode === "month" || mode === "customer");
 
       const adminPanel = document.getElementById("adminAddPanel");
       const driverPanel = document.getElementById("driverFeedPanel");
@@ -798,6 +828,7 @@
       const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
       const date = document.getElementById("oDate").value || hkDateKey();
       const store = document.getElementById("oStore").value.trim() || "未填分店";
+      const customer = document.getElementById("oCustomer")?.value.trim() || "";
       const driverId = document.getElementById("oDriver").value || "";
       const qty = Math.max(1, Number(document.getElementById("oQty").value) || 1);
       const expenses = {
@@ -817,7 +848,7 @@
 
       state.orders.unshift({
         id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-        code, date, store, driverId, qty, amount, expenses, surcharge: Math.max(0, Number(document.getElementById("oSurcharge").value) || 0),
+        code, date, store, customer, driverId, qty, amount, expenses, surcharge: Math.max(0, Number(document.getElementById("oSurcharge").value) || 0),
         photos: [],
         status: "pending",
         signedBy: "",
@@ -842,6 +873,7 @@
       document.getElementById("eCode").value=o.code||"";
       document.getElementById("eDate").value=o.date||hkDateKey();
       document.getElementById("eStore").value=o.store||"";
+      document.getElementById("eCustomer").value=o.customer||"";
       document.getElementById("eAddress").value=o.address||"";
       document.getElementById("eQty").value=o.qty||1;
       document.getElementById("eSurcharge").value=o.surcharge||0;
@@ -863,6 +895,7 @@
       o.code=code;
       o.date=document.getElementById("eDate").value||o.date;
       o.store=document.getElementById("eStore").value.trim()||o.store;
+      o.customer=document.getElementById("eCustomer").value.trim();
       o.address=document.getElementById("eAddress").value.trim();
       o.qty=Math.max(1,Number(document.getElementById("eQty").value)||1);
       o.amount=calcRate(o.qty);
@@ -1044,6 +1077,7 @@
     function createStoreOrders(){
       if(!currentUser||currentUser.role!=="admin") return;
       const date=document.getElementById("storeDate")?.value||hkDateKey();
+      const customer=document.getElementById("storeCustomer")?.value.trim()||"";
       const idx=Object.keys(storeSelection).map(Number).sort((a,b)=>a-b);
       if(!idx.length){ alert("請先剔選分店"); return; }
       let added=0,dup=0;
@@ -1051,7 +1085,7 @@
         const label=STORES[i][0]; const code=label.split(" ")[0];
         if(state.orders.some(o=>o.code===code&&o.date===date)){ dup++; return; }
         const sel=storeSelection[i];
-        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
+        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,customer,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
         added++;
       });
       storeSelection={}; pushCloud(); renderStores();
@@ -1067,7 +1101,7 @@
       const seenInBatch = new Set();
       lines.forEach((line, idx) => {
         const parts = line.split(",").map(s => (s || "").trim());
-        const [code, store, qty, drvName] = parts;
+        const [code, store, qty, drvName, customerName] = parts;
         if (!code || parts.length < 2) { invalid++; return; }
         if (seenInBatch.has(code) || state.orders.some(o => o.code === code)) { dup++; return; }
         seenInBatch.add(code);
@@ -1077,7 +1111,7 @@
         const q = Math.max(1, Number(qty) || 1);
         state.orders.unshift({
           id: "ord_" + Date.now() + "_" + idx + "_" + Math.random().toString(36).slice(2, 6),
-          code, date: importDate, store: store || "未填分店",
+          code, date: importDate, store: store || "未填分店", customer: customerName || "",
           driverId: drv.id, qty: q, amount: calcRate(q),
           expenses: { tunnel: 0, parking: 0, other: 0 },
           photos: [], status: "pending", signedBy: "", signedAt: "",
@@ -1139,6 +1173,150 @@
           return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);"><strong style="color:var(--ink);">${escapeHtml(drv?drv.name:x.driverId)}</strong>：${x.count} 單 ｜ 運費 $${x.amount.toFixed(2)} ｜ 自己雜費 $${x.exp.toFixed(2)} ｜ 附加費 $${(x.surcharge||0).toFixed(2)} ｜ 分攤 $${share.toFixed(2)} ｜ 應得 $${net.toFixed(2)}</div>`;}).join("");
         return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.date)}</strong><span class="badge ${r.signed===r.count?"ok":""}">${r.signed}/${r.count} 已簽收</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount.toFixed(2)} ｜ 雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 合計 $${(r.amount+r.exp+(r.surcharge||0)).toFixed(2)}</div><button class="sec sm" style="margin-top:8px;" onclick="toggleDayDetail(this)">展開每日總結 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div>`;
       }).join(""):'<div class="muted">呢個月暫無派單</div>';
+    }
+
+    // ===== 對客月結（按客人，管理員專用）=====
+    // 客人價 = 基本收費 $220（包10件）+ 超件每件 $10 + 附加費；雜費唔收客人（分攤版）
+    const CUSTOMER_BILLING_MODE = "alloc";
+    const CUSTOMER_INCLUDE_MISC = false;
+    let customerViewCache = { ym: "", rows: [] };
+    function customerCharge(o) {
+      const qty = Math.max(1, Number(o.qty) || 1);
+      const base = 220;
+      const over = Math.max(0, qty - 10) * 10;
+      const surcharge = Number(o.surcharge) || 0;
+      const ex = o.expenses || {};
+      const misc = (Number(ex.tunnel) || 0) + (Number(ex.parking) || 0) + (Number(ex.other) || 0);
+      const total = base + over + surcharge + (CUSTOMER_INCLUDE_MISC ? misc : 0);
+      return { base, over, surcharge, misc, total };
+    }
+    function clearCustomerView() {
+      customerViewCache = { ym: "", rows: [] };
+      const s = document.getElementById("customerSummary");
+      const l = document.getElementById("customerList");
+      if (s) s.textContent = "";
+      if (l) l.innerHTML = "";
+    }
+    function fillCustomers() {
+      const list = document.getElementById("customerNameList");
+      if (!list) return;
+      if (!currentUser || currentUser.role !== "admin") { list.innerHTML = ""; return; }
+      const names = [...new Set(state.orders.map(o => String(o.customer || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
+      list.innerHTML = names.map(n => `<option value="${escapeAttr(n)}"></option>`).join("");
+    }
+    function openNavigation(orderId) {
+      const o = state.orders.find(x => x.id === orderId);
+      if (!o) return;
+      const dest = String(o.address || o.store || "").trim();
+      if (!dest) { alert("呢張單未填地址／分店，導航唔到"); return; }
+      window.open("https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(dest), "_blank", "noopener");
+    }
+    function customerRows() {
+      const ym = document.getElementById("customerMonthPicker")?.value || hkDateKey().slice(0, 7);
+      const byCustomer = {};
+      state.orders.filter(o => (o.date || "").startsWith(ym)).forEach(o => {
+        const customer = String(o.customer || "").trim() || "未填客人";
+        if (!byCustomer[customer]) byCustomer[customer] = { customer, count: 0, signed: 0, qty: 0, base: 0, over: 0, surcharge: 0, misc: 0, total: 0, signedTotal: 0, orders: [] };
+        const r = byCustomer[customer];
+        const c = customerCharge(o);
+        r.count++; r.qty += Number(o.qty) || 0;
+        r.base += c.base; r.over += c.over; r.surcharge += c.surcharge; r.misc += c.misc; r.total += c.total;
+        if (o.status === "signed") { r.signed++; r.signedTotal += c.total; }
+        r.orders.push(o);
+      });
+      const payments = (state.customerPayments && typeof state.customerPayments === "object") ? state.customerPayments : {};
+      const rows = Object.values(byCustomer).map(r => {
+        r.orders.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.code).localeCompare(String(b.code)));
+        const pay = payments[CUSTOMER_BILLING_MODE + "|" + ym + "|" + r.customer];
+        r.paid = Boolean(pay && pay.paid);
+        r.paidAt = r.paid ? (pay.paidAt || "") : "";
+        r.received = r.paid ? (Number(pay.amount) || 0) : 0;
+        r.outstanding = r.total - r.received;
+        return r;
+      }).sort((a, b) => (b.outstanding - a.outstanding) || (b.total - a.total) || a.customer.localeCompare(b.customer, "zh-Hant"));
+      return { ym, rows };
+    }
+    function toggleCustomerDetail(btn) {
+      const box = btn.nextElementSibling;
+      const open = box.classList.toggle("hidden");
+      btn.textContent = open ? "展開明細 ▾" : "收起明細 ▴";
+    }
+    function renderCustomer() {
+      if (!currentUser || currentUser.role !== "admin") { clearCustomerView(); return; }
+      const { ym, rows } = customerRows();
+      customerViewCache = { ym, rows };
+      const tot = rows.reduce((t, r) => ({
+        count: t.count + r.count, signed: t.signed + r.signed, total: t.total + r.total,
+        received: t.received + r.received, outstanding: t.outstanding + r.outstanding,
+        unpaid: t.unpaid + (r.outstanding > 0 ? 1 : 0)
+      }), { count: 0, signed: 0, total: 0, received: 0, outstanding: 0, unpaid: 0 });
+      document.getElementById("customerSummary").innerHTML =
+        `<strong style="color:var(--ink);">${escapeHtml(ym)} 應收總額 $${tot.total.toFixed(2)}</strong>（${rows.length} 位客人，${tot.count} 單，已簽收 ${tot.signed}）<br>` +
+        `已收 $${tot.received.toFixed(2)} ｜ <strong style="color:var(--ink);">未收 $${tot.outstanding.toFixed(2)}</strong>${tot.unpaid ? `（${tot.unpaid} 位客人未收清）` : ""}`;
+      document.getElementById("customerList").innerHTML = rows.length ? rows.map((r, idx) => {
+        const badge = !r.paid
+          ? `<span class="badge">未收 $${r.outstanding.toFixed(2)}</span>`
+          : (Math.abs(r.outstanding) < 0.005
+              ? `<span class="badge ok">已收清${r.paidAt ? "（" + escapeHtml(r.paidAt) + "）" : ""}</span>`
+              : (r.outstanding > 0
+                  ? `<span class="badge">已收 $${r.received.toFixed(2)}，尚欠 $${r.outstanding.toFixed(2)}</span>`
+                  : `<span class="badge ok">已收 $${r.received.toFixed(2)}，多收 $${Math.abs(r.outstanding).toFixed(2)}</span>`));
+        const detail = r.orders.map(o => {
+          const drv = state.users.find(u => u.id === o.driverId);
+          const c = customerCharge(o);
+          return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);">${escapeHtml(o.date)} ｜ ${escapeHtml(o.code)} ｜ ${escapeHtml(o.store)} ｜ ${escapeHtml(o.qty)}件 ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)}<br>基本收費 $${c.base.toFixed(2)} + 超件 $${c.over.toFixed(2)} + 附加費 $${c.surcharge.toFixed(2)}${CUSTOMER_INCLUDE_MISC ? ` + 雜費 $${c.misc.toFixed(2)}` : (c.misc ? `（雜費 $${c.misc.toFixed(2)} 唔收客人）` : "")} = <strong style="color:var(--ink);">$${c.total.toFixed(2)}</strong> ｜ ${o.status === "signed" ? "已簽收" : "未簽收"}</div>`;
+        }).join("");
+        return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.customer)}</strong>${badge}</div>` +
+          `<div class="muted" style="margin-top:4px;">${r.count} 單（已簽收 ${r.signed}）｜ ${r.qty} 件 ｜ 基本收費 $${r.base.toFixed(2)}（$220 × ${r.count}）+ 超件 $${r.over.toFixed(2)} + 附加費 $${r.surcharge.toFixed(2)}${CUSTOMER_INCLUDE_MISC ? ` + 雜費 $${r.misc.toFixed(2)}` : (r.misc ? ` ｜ 雜費 $${r.misc.toFixed(2)}（唔收客人）` : "")} = <strong style="color:var(--ink);">應收 $${r.total.toFixed(2)}</strong>${r.signed < r.count ? ` ｜ 未簽收金額 $${(r.total - r.signedTotal).toFixed(2)}` : ""}</div>` +
+          `<div style="margin-top:8px;"><button class="${r.paid ? "sec" : "ok"} sm" onclick="toggleCustomerPaid(${idx})">${r.paid ? "取消已收" : "標記已收"}</button> <button class="sec sm" onclick="toggleCustomerDetail(this)">展開明細 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div></div>`;
+      }).join("") : '<div class="muted">呢個月暫無派單</div>';
+    }
+    function toggleCustomerPaid(idx) {
+      if (!currentUser || currentUser.role !== "admin") return;
+      const r = customerViewCache.rows[idx];
+      if (!r) return;
+      if (!state.customerPayments || typeof state.customerPayments !== "object") state.customerPayments = {};
+      const key = CUSTOMER_BILLING_MODE + "|" + customerViewCache.ym + "|" + r.customer;
+      if (r.paid) {
+        delete state.customerPayments[key];
+        logMsg(`對客月結：${r.customer} ${customerViewCache.ym} 已取消已收標記`);
+      } else {
+        state.customerPayments[key] = { paid: true, paidAt: hkDateKey(), amount: r.total };
+        logMsg(`對客月結：${r.customer} ${customerViewCache.ym} 標記已收 $${r.total.toFixed(2)}`);
+      }
+      pushCloud();
+      renderCustomer();
+    }
+    function exportCustomerCsv() {
+      if (!currentUser || currentUser.role !== "admin") return;
+      const { ym, rows } = customerRows();
+      const lines = [];
+      lines.push(["對客月結（按客人）", ym].map(csvCell).join(","));
+      lines.push(["客人價公式", "基本收費$220（包10件）+ 超件每件$10 + 附加費" + (CUSTOMER_INCLUDE_MISC ? " + 雜費（實報實銷版）" : "（雜費唔收客人，分攤版）")].map(csvCell).join(","));
+      lines.push("");
+      lines.push(["客人", "派送單數", "已簽收", "件數", "基本收費小計", "超件小計", "附加費", CUSTOMER_INCLUDE_MISC ? "雜費" : "雜費（唔收客人）", "應收總額", "已收金額", "未收金額", "收款狀態", "收款日期"].map(csvCell).join(","));
+      rows.forEach(r => lines.push([
+        r.customer, r.count, r.signed, r.qty, r.base.toFixed(2), r.over.toFixed(2), r.surcharge.toFixed(2), r.misc.toFixed(2),
+        r.total.toFixed(2), r.received.toFixed(2), r.outstanding.toFixed(2),
+        !r.paid ? "未收" : (Math.abs(r.outstanding) < 0.005 ? "已收清" : (r.outstanding > 0 ? "部分已收" : "多收")),
+        r.paidAt || ""
+      ].map(csvCell).join(",")));
+      const tot = rows.reduce((t, r) => ({ count: t.count + r.count, signed: t.signed + r.signed, qty: t.qty + r.qty, base: t.base + r.base, over: t.over + r.over, surcharge: t.surcharge + r.surcharge, misc: t.misc + r.misc, total: t.total + r.total, received: t.received + r.received, outstanding: t.outstanding + r.outstanding }),
+        { count: 0, signed: 0, qty: 0, base: 0, over: 0, surcharge: 0, misc: 0, total: 0, received: 0, outstanding: 0 });
+      lines.push(["全月合計", tot.count, tot.signed, tot.qty, tot.base.toFixed(2), tot.over.toFixed(2), tot.surcharge.toFixed(2), tot.misc.toFixed(2), tot.total.toFixed(2), tot.received.toFixed(2), tot.outstanding.toFixed(2), "", ""].map(csvCell).join(","));
+      lines.push("");
+      lines.push(["客人", "日期", "單號", "分店", "件數", "司機", "基本收費", "超件", "附加費", CUSTOMER_INCLUDE_MISC ? "雜費" : "雜費（唔收客人）", "客人價", "狀態"].map(csvCell).join(","));
+      rows.forEach(r => r.orders.forEach(o => {
+        const drv = state.users.find(u => u.id === o.driverId);
+        const c = customerCharge(o);
+        lines.push([r.customer, o.date, o.code, o.store, o.qty, drv ? drv.name : o.driverId, c.base.toFixed(2), c.over.toFixed(2), c.surcharge.toFixed(2), c.misc.toFixed(2), c.total.toFixed(2), o.status === "signed" ? "已簽收" : "未簽收"].map(csvCell).join(","));
+      }));
+      const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `對客月結_${ym}.csv`;
+      a.click();
+      logMsg(`已匯出對客月結 CSV（${ym}）`);
     }
     function exportMonthCsv(){
       const {ym,rows}=monthRows();
@@ -1211,6 +1389,7 @@
 
     function renderAll() {
       if (!currentUser) return;
+      fillCustomers();
       const today = hkDateKey();
       const isAdmin = currentUser.role === "admin";
       const visible = isAdmin ? state.orders : state.orders.filter(o => o.driverId === currentUser.id);
@@ -1253,9 +1432,10 @@
                   <div><strong>${escapeHtml(o.code)}</strong> · ${escapeHtml(o.store)}</div>
                   ${statusBadge}
                 </div>
-                <div class="muted" style="margin-top:4px;">${escapeHtml(o.date)} ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)} ｜ ${escapeHtml(o.qty)}件 ｜ 運費 $${escapeHtml(o.amount)} ｜ 雜費 $${expTotal}${o.surcharge?` ｜ 附加費 $${escapeHtml(o.surcharge)}`:""}</div>${o.address?`<div class="muted">${escapeHtml(o.address)}</div>`:""}
+                <div class="muted" style="margin-top:4px;">${escapeHtml(o.date)} ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)} ｜ ${escapeHtml(o.qty)}件 ｜ 運費 $${escapeHtml(o.amount)} ｜ 雜費 $${expTotal}${o.surcharge?` ｜ 附加費 $${escapeHtml(o.surcharge)}`:""}${isAdmin&&o.customer?` ｜ 客人：${escapeHtml(o.customer)}`:""}</div>${o.address?`<div class="muted">${escapeHtml(o.address)}</div>`:""}
                 ${thumbs}
                 <div style="margin-top:8px;">
+                  <button class="sec sm" onclick="openNavigation('${escapeAttr(o.id)}')">導航</button>
                   <button class="warn sm" onclick="openSignModal('${escapeAttr(o.id)}')">${o.status === "signed" ? "修改簽收／相片" : "簽收／上傳相片"}</button>
                   ${isAdmin?`<button class="sec sm" onclick="openEditModal('${escapeAttr(o.id)}')">修改訂單</button> <button class="danger sm" onclick="deleteOrder('${escapeAttr(o.id)}')">刪除</button>`:""}
                 </div>
@@ -1270,6 +1450,7 @@
           ? visible.slice(0, 10).map(o => `<div class="order-item"><strong>${escapeHtml(o.code)}</strong> · ${escapeHtml(o.store)}（${escapeHtml(o.qty)}件）· ${o.status === "signed" ? "已簽收" : "待簽收"}</div>`).join("")
           : `<div class="muted">暫無即時新單</div>`;
       }
+      if (currentMode === "customer") renderCustomer();
     }
 
     try {
@@ -1277,6 +1458,7 @@
       if (cached && typeof cached === "object") {
         state.users = Array.isArray(cached.users) && cached.users.length ? cached.users : DEFAULT_USERS.map(u => ({ ...u }));
         state.orders = Array.isArray(cached.orders) ? cached.orders : [];
+        state.customerPayments = (cached.customerPayments && typeof cached.customerPayments === "object" && !Array.isArray(cached.customerPayments)) ? cached.customerPayments : {};
         stripPins(state.users);
       }
     } catch (e) {}
