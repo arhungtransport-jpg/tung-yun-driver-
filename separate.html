@@ -53,7 +53,7 @@
         <div>
           <h2 style="margin:0;color:var(--brand);">東潤物流 司機版</h2>
           <div class="muted">請輸入帳號名同密碼</div>
-          <div class="muted" style="font-size:.82rem;margin-top:3px;">真 OneDrive 測試版 2026-12-30｜雜費實報實銷版</div>
+          <div class="muted" style="font-size:.82rem;margin-top:3px;">正式 OneDrive 版 2026-12-30｜雜費實報實銷版</div>
         </div>
         <span id="loginSyncBadge" class="badge">請登入</span>
       </div>
@@ -145,7 +145,7 @@
           <h3 style="margin:0;">對客月結（按客人）</h3>
           <input id="customerMonthPicker" type="month" style="width:auto;padding:7px 10px;font-size:.88rem;" onchange="renderCustomer()" />
         </div>
-        <div class="muted" style="margin-bottom:8px;">對客月結單 Excel／CSV 全英文，格式：Date／Shipment to／DN Number／Number of carton(s)（逐張單數量）＋Total Cartons Charged（合併總箱數）／Delivery fee／Tunnel／Car park／Other expenses（實報實銷收客人）／Additional Charge／Total。同日同舖同司機多張單箱數合併，司機運費同客人 Delivery fee 各計一次（客人 $220 包10箱，超件每箱 $10）。撳 DN Number 可睇 DN／雜費相。只有管理員睇到。</div>
+        <div class="muted" style="margin-bottom:8px;">對客月結單 Excel／CSV 全英文，格式：Date／Shipment to／DN Number／Number of carton(s)（逐張單數量）＋Total Cartons Charged（合併總箱數）／Delivery fee／Tunnel／Car park／Other expenses（實報實銷收客人）／Additional Charge／Total。同日同舖同司機多張單箱數合併，司機運費同客人 Delivery fee 各計一次（客人 $220 包10箱，超件每箱 $10）。DN Number 連去 OneDrive DN Photos；雜費銀碼連去 OneDrive Expense Photos。只有管理員睇到。</div>
         <div id="customerSummary" class="muted" style="margin-bottom:8px;"></div>
         <div id="customerList"></div>
         <div class="row" style="margin-top:10px;">
@@ -233,13 +233,42 @@
         <button class="sec" onclick="addDriver()">新增司機</button>
 
 
+
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
-        <h3 style="margin:0 0 6px;">OneDrive 真連接測試</h3>
-        <div class="muted" style="margin-bottom:6px;">只上載一張程式產生嘅測試相去 OneDrive「Tung Yun Logistics Test」資料夾，唔會郁真訂單相。測試包括 Microsoft 登入、建立資料夾、上載、任何人連結同 60 日到期。</div>
-        <div id="odTestStatus" class="muted" style="white-space:pre-wrap;margin:8px 0;">未連接 OneDrive。</div>
-        <button class="ok" onclick="runOneDriveRealTest()">登入 Microsoft 並上載一張測試相</button>
-        <button class="sec" onclick="deleteOneDriveRealTest()">刪除 OneDrive 測試資料夾</button>
-        <div id="odTestResult" style="margin-top:10px;word-break:break-all;"></div>
+        <div id="oneDrivePanel" style="border:2px solid #2563eb;border-radius:14px;padding:14px;margin-bottom:16px;background:#eff6ff;">
+          <div class="topbar"><h3 style="margin:0;color:#1d4ed8;">OneDrive 相片</h3><span class="badge">管理員專用</span></div>
+          <div class="muted" style="margin-top:6px;">批次上載／同步 DN 相同雜費相去 OneDrive「Tung Yun Logistics Photos」。只處理 2026 年 12 月開始嘅訂單；司機畫面唔顯示 OneDrive 狀態，司機改相、刪相會喺呢度變成待同步。</div>
+          <div id="odAccountStatus" class="muted" style="white-space:pre-wrap;margin:8px 0;">Microsoft 帳戶：未檢查</div>
+          <button class="sec" onclick="connectOneDrive()">登入／檢查 Microsoft 帳戶</button>
+          <div id="odStatusSummary" class="stats-grid"></div>
+          <div class="row">
+            <div><label>開始日期</label><input id="odStartDate" type="date" onchange="renderOneDrivePanel()" /></div>
+            <div><label>結束日期</label><input id="odEndDate" type="date" onchange="renderOneDrivePanel()" /></div>
+            <div><label>客人</label><select id="odCustomer" onchange="renderOneDrivePanel()"><option value="">全部客人</option></select></div>
+          </div>
+          <div class="row">
+            <button id="odSyncSelectedBtn" class="ok" onclick="syncOneDriveSelected()">上載／同步所選範圍</button>
+            <button id="odSyncAllBtn" onclick="syncOneDriveCatchUp()">補上載所有未上載／待同步</button>
+          </div>
+          <div id="odProgress" class="muted" style="margin-top:8px;white-space:pre-wrap;">未開始同步</div>
+          <hr style="border:none;border-top:1px solid #bfdbfe;margin:14px 0;" />
+          <h4 style="margin:0 0 4px;">手動刪除 app 相片</h4>
+          <div class="muted">只刪已確認上載 OneDrive 嘅 app 副本；OneDrive 相片同月結單連結保留。未同步嘅新相唔會刪。</div>
+          <label>刪除方式</label>
+          <select id="odDeleteMode" onchange="renderOneDrivePanel()"><option value="range">揀日期範圍</option><option value="month">揀月份</option></select>
+          <div id="odDeleteRangeFields" class="row">
+            <div><label>刪除開始日期</label><input id="odDeleteStartDate" type="date" onchange="renderOneDrivePanel()" /></div>
+            <div><label>刪除結束日期</label><input id="odDeleteEndDate" type="date" onchange="renderOneDrivePanel()" /></div>
+          </div>
+          <div id="odDeleteMonthField" class="hidden">
+            <label>刪除月份</label><input id="odDeleteMonth" type="month" onchange="renderOneDrivePanel()" />
+          </div>
+          <label>客人</label>
+          <select id="odDeleteCustomer" onchange="renderOneDrivePanel()"><option value="">全部客人</option></select>
+          <button class="warn" onclick="previewManualDeleteAppPhotos()">預覽並手動刪除 app 相片</button>
+          <div id="odFolderList" style="margin-top:12px;"></div>
+          <button class="sec" onclick="deleteOneDriveRealTest()">刪除 OneDrive 測試資料夾</button>
+        </div>
 
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
         <button class="sec" onclick="exportCsv21()">匯出 21 欄 CSV</button>
@@ -267,6 +296,18 @@
     </div>
   </div>
 
+
+  <div id="odConfirmModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3 id="odConfirmTitle" style="margin-top:0;">確認</h3>
+      <div id="odConfirmText" class="muted"></div>
+      <div class="row" style="margin-top:14px;">
+        <button id="odConfirmYes" class="warn" onclick="confirmOneDriveAction()">確定</button>
+        <button class="sec" onclick="closeOneDriveConfirm()">取消</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 簽收彈窗 -->
   <div id="signModal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -285,9 +326,11 @@
       </div>
       <label>DN 相（簽收單，最多 4 張，自動壓縮）</label>
       <input id="signDnPhotoInput" type="file" accept="image/*" multiple onchange="handleSignPhotos(event, 'dn')" />
+      <div id="signDnArchivedNote" class="muted"></div>
       <div id="signDnPhotoPreview" class="photo-grid"></div>
       <label>雜費相（隧道／泊車／其他單據，最多 4 張，自動壓縮）</label>
       <input id="signExpensePhotoInput" type="file" accept="image/*" multiple onchange="handleSignPhotos(event, 'expense')" />
+      <div id="signExpenseArchivedNote" class="muted"></div>
       <div id="signExpensePhotoPreview" class="photo-grid"></div>
       <div class="row" style="margin-top:12px;">
         <button class="ok" onclick="submitSign()">確認簽收並同步</button>
@@ -388,6 +431,246 @@
       return (o && Array.isArray(o.expensePhotos) ? o.expensePhotos : []).map(safePhotoSrc).filter(Boolean);
     }
     function orderPhotoCount(o) { return orderDnPhotos(o).length + orderExpensePhotos(o).length; }
+
+    // ===== OneDrive 相片（管理員批次上載；司機唔顯示狀態）=====
+    const OD_START_DATE = "2026-12-01";
+    const OD_ROOT_FOLDER = "Tung Yun Logistics Photos";
+    let odConfirmCallback = null;
+    let odSyncRunning = false;
+
+    function odHash(src) {
+      const s = String(src || "");
+      let h = 2166136261;
+      for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+      return "h" + (h >>> 0).toString(36) + "_" + s.length;
+    }
+    function odEmptyMeta() {
+      return {
+        dn: { link: "", folder: "", folderId: "", permissionId: "", expiresAt: "", expiryVerified: false, uploadedHashes: [], archivedHashes: [], failed: false, lastSyncAt: "" },
+        expense: { link: "", folder: "", folderId: "", permissionId: "", expiresAt: "", expiryVerified: false, uploadedHashes: [], archivedHashes: [], failed: false, lastSyncAt: "" }
+      };
+    }
+    function odMeta(o) {
+      if (!o.oneDrive || typeof o.oneDrive !== "object") o.oneDrive = odEmptyMeta();
+      ["dn", "expense"].forEach(type => {
+        if (!o.oneDrive[type] || typeof o.oneDrive[type] !== "object") o.oneDrive[type] = odEmptyMeta()[type];
+        const m = o.oneDrive[type];
+        if (!Array.isArray(m.uploadedHashes)) m.uploadedHashes = [];
+        if (!Array.isArray(m.archivedHashes)) m.archivedHashes = [];
+        ["link", "folder", "folderId", "permissionId", "expiresAt", "lastSyncAt"].forEach(k => { if (typeof m[k] !== "string") m[k] = ""; });
+        m.expiryVerified = Boolean(m.expiryVerified);
+        m.failed = Boolean(m.failed);
+      });
+      return o.oneDrive;
+    }
+    function odCurrentPhotos(o, type) { return type === "expense" ? orderExpensePhotos(o) : orderDnPhotos(o); }
+    function odCurrentHashes(o, type) { return odCurrentPhotos(o, type).map(odHash); }
+    function odTypeState(o, type) {
+      const m = odMeta(o)[type];
+      const current = odCurrentHashes(o, type);
+      const uploaded = m.uploadedHashes || [];
+      const archived = m.archivedHashes || [];
+      const newHashes = current.filter(h => !uploaded.includes(h));
+      const deletedHashes = uploaded.filter(h => !current.includes(h) && !archived.includes(h));
+      const known = new Set([...current, ...archived]);
+      const linkPending = known.size ? (!m.link || !m.expiryVerified) : Boolean(m.link);
+      return { meta: m, current, uploaded, archived, newHashes, deletedHashes, linkPending,
+        pending: newHashes.length + deletedHashes.length + (linkPending && !(known.size === 0 && deletedHashes.length) ? 1 : 0),
+        totalKnown: known.size };
+    }
+    function odOrderPending(o) {
+      if (!o || String(o.date || "") < OD_START_DATE) return 0;
+      return odTypeState(o, "dn").pending + odTypeState(o, "expense").pending;
+    }
+    function odExpiryForDate(date) {
+      const [y, m] = String(date || "2026-12-01").split("-").map(Number);
+      const d = new Date(Date.UTC(y, m, 0));
+      d.setUTCDate(d.getUTCDate() + 60);
+      return d.toISOString().slice(0, 10);
+    }
+    function odExpiryDateTimeForDate(date) { return odExpiryForDate(date) + "T00:00:00+08:00"; }
+    function odSafeFolderPart(v, fallback) {
+      const s = String(v || "").trim().replace(/[\\/:*?"<>|#%]/g, "-").replace(/\s+/g, " ").replace(/[. ]+$/g, "");
+      return s || fallback;
+    }
+    function odCustomerFolderName(customer) {
+      const raw = String(customer || "").trim() || "未填客人";
+      return odSafeFolderPart(customerDisplayName(raw), "Customer not specified");
+    }
+    function odDnFolder(o) {
+      const customer = odCustomerFolderName(o.customer);
+      const month = String(o.date || "").slice(0, 7);
+      const duplicates = state.orders.filter(x => x.id !== o.id && x.date === o.date &&
+        odCustomerFolderName(x.customer) === customer && String(x.code || "") === String(o.code || ""));
+      const code = odSafeFolderPart(o.code, "DN") + (duplicates.length ? "-" + String(o.id).replace(/[^a-z0-9]/gi, "").slice(-6) : "");
+      return `${OD_ROOT_FOLDER}/${customer}/${month}/${o.date}/${code}/DN Photos`;
+    }
+    function odExpenseFolder(group) {
+      const first = group.orders[0];
+      const customer = odCustomerFolderName(group.customer || first.customer);
+      const month = String(group.date || first.date || "").slice(0, 7);
+      const codes = group.orders.map(o => odSafeFolderPart(o.code, "DN")).join("+");
+      const same = groupedOrders(state.orders).filter(g => g.key !== group.key && g.date === group.date &&
+        odCustomerFolderName(g.customer) === customer && g.orders.map(o => String(o.code || "")).join("+") === group.orders.map(o => String(o.code || "")).join("+"));
+      const suffix = same.length ? "-" + String(first.id).replace(/[^a-z0-9]/gi, "").slice(-6) : "";
+      return `${OD_ROOT_FOLDER}/${customer}/${month}/${group.date}/${codes}${suffix}/Expense Photos`;
+    }
+    function odGroupExpenseLink(group) {
+      for (const o of group.orders) {
+        const m = odMeta(o).expense;
+        if (m.link && odTypeState(o, "expense").totalKnown) return m.link;
+      }
+      return "";
+    }
+    function odKnownPhotoCount(o, type) { return odTypeState(o, type).totalKnown; }
+    function openOneDriveConfirm(title, text, callback) {
+      odConfirmCallback = callback;
+      document.getElementById("odConfirmTitle").textContent = title;
+      document.getElementById("odConfirmText").textContent = text;
+      document.getElementById("odConfirmModal").classList.remove("hidden");
+    }
+    function closeOneDriveConfirm() {
+      odConfirmCallback = null;
+      document.getElementById("odConfirmModal").classList.add("hidden");
+    }
+    function confirmOneDriveAction() {
+      const cb = odConfirmCallback;
+      closeOneDriveConfirm();
+      if (cb) cb();
+    }
+    function odCustomerOptions(selectId, preserve) {
+      const sel = document.getElementById(selectId);
+      if (!sel) return;
+      const prev = preserve ? sel.value : "";
+      const names = [...new Set(state.orders.filter(o => String(o.date || "") >= OD_START_DATE)
+        .map(o => String(o.customer || "").trim() || "未填客人"))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
+      sel.innerHTML = `<option value="">全部客人</option>` + names.map(n => `<option value="${escapeAttr(n)}">${escapeHtml(n)}</option>`).join("");
+      if (prev && names.includes(prev)) sel.value = prev;
+    }
+    function odEligibleOrders() {
+      return state.orders.filter(o => String(o.date || "") >= OD_START_DATE);
+    }
+    function odSelectedOrders() {
+      const start = document.getElementById("odStartDate")?.value || OD_START_DATE;
+      const end = document.getElementById("odEndDate")?.value || "9999-12-31";
+      const customer = document.getElementById("odCustomer")?.value || "";
+      return odEligibleOrders().filter(o => o.date >= start && o.date <= end &&
+        (!customer || (String(o.customer || "").trim() || "未填客人") === customer));
+    }
+    function odStats(orders) {
+      let pendingPhotos = 0, pendingOrders = 0, failed = 0, uploadedPhotos = 0, archivedPhotos = 0;
+      (orders || odEligibleOrders()).forEach(o => {
+        const p = odOrderPending(o);
+        pendingPhotos += p;
+        if (p) pendingOrders++;
+        ["dn", "expense"].forEach(type => {
+          const s = odTypeState(o, type);
+          uploadedPhotos += s.uploaded.length;
+          archivedPhotos += s.archived.length;
+          if (s.meta.failed) failed++;
+        });
+      });
+      return { pendingPhotos, pendingOrders, failed, uploadedPhotos, archivedPhotos };
+    }
+    function renderOneDrivePanel() {
+      const panel = document.getElementById("oneDrivePanel");
+      if (!panel || !isAdminUser()) return;
+      const today = hkDateKey();
+      const monthStart = today.slice(0, 7) + "-01";
+      const defaults = { odStartDate: monthStart < OD_START_DATE ? OD_START_DATE : monthStart, odEndDate: today,
+        odDeleteStartDate: monthStart < OD_START_DATE ? OD_START_DATE : monthStart, odDeleteEndDate: today, odDeleteMonth: today.slice(0, 7) };
+      Object.entries(defaults).forEach(([id, value]) => { const el = document.getElementById(id); if (el && !el.value) el.value = value; });
+      odCustomerOptions("odCustomer", true);
+      odCustomerOptions("odDeleteCustomer", true);
+      const deleteMode = document.getElementById("odDeleteMode")?.value || "range";
+      const rangeFields = document.getElementById("odDeleteRangeFields");
+      const monthField = document.getElementById("odDeleteMonthField");
+      if (rangeFields) rangeFields.classList.toggle("hidden", deleteMode !== "range");
+      if (monthField) monthField.classList.toggle("hidden", deleteMode !== "month");
+      const all = odStats(odEligibleOrders());
+      const selected = odSelectedOrders();
+      const sel = odStats(selected);
+      const summary = document.getElementById("odStatusSummary");
+      if (summary) summary.innerHTML = `
+        <div class="stat-box"><div class="muted">全部待同步</div><div class="stat-val">${all.pendingPhotos}</div><div class="muted">${all.pendingOrders} 張單</div></div>
+        <div class="stat-box"><div class="muted">所選範圍待同步</div><div class="stat-val">${sel.pendingPhotos}</div><div class="muted">${selected.length} 張單</div></div>
+        <div class="stat-box"><div class="muted">已上載 OneDrive</div><div class="stat-val">${all.uploadedPhotos}</div><div class="muted">失敗 ${all.failed} 項</div></div>
+        <div class="stat-box"><div class="muted">已手動刪除 app 副本</div><div class="stat-val">${all.archivedPhotos}</div><div class="muted">連結仍然保留</div></div>`;
+      const folders = [];
+      odEligibleOrders().forEach(o => {
+        ["dn", "expense"].forEach(type => {
+          const m = odMeta(o)[type];
+          if (m.link && m.folder && !folders.some(x => x.folder === m.folder)) {
+            folders.push({ folder: m.folder, link: m.link, expiresAt: m.expiresAt, lastSyncAt: m.lastSyncAt, type });
+          }
+        });
+      });
+      folders.sort((a, b) => String(b.lastSyncAt).localeCompare(String(a.lastSyncAt)) || a.folder.localeCompare(b.folder));
+      const list = document.getElementById("odFolderList");
+      if (list) list.innerHTML = folders.length
+        ? `<strong>已產生 OneDrive 資料夾連結（${folders.length}，只顯示最近 30 個）</strong>` + folders.slice(0, 30).map(x =>
+            `<div class="muted" style="padding:7px 0;border-bottom:1px dashed #bfdbfe;word-break:break-all;">${escapeHtml(x.folder)}<br>到期：${escapeHtml(x.expiresAt)} ｜ <a href="${escapeAttr(x.link)}" target="_blank" rel="noopener">開啟連結</a></div>`).join("")
+        : `<div class="muted">未有已上載資料夾連結</div>`;
+    }
+    function odManualDeleteOrders() {
+      const mode = document.getElementById("odDeleteMode")?.value || "range";
+      const customer = document.getElementById("odDeleteCustomer")?.value || "";
+      let orders;
+      if (mode === "month") {
+        const ym = document.getElementById("odDeleteMonth")?.value || hkDateKey().slice(0, 7);
+        orders = odEligibleOrders().filter(o => String(o.date || "").startsWith(ym));
+      } else {
+        const start = document.getElementById("odDeleteStartDate")?.value || OD_START_DATE;
+        const end = document.getElementById("odDeleteEndDate")?.value || "9999-12-31";
+        orders = odEligibleOrders().filter(o => o.date >= start && o.date <= end);
+      }
+      return orders.filter(o => !customer || (String(o.customer || "").trim() || "未填客人") === customer);
+    }
+    function odManualDeletePlan(orders) {
+      const items = [];
+      let count = 0, skippedPending = 0;
+      orders.forEach(o => ["dn", "expense"].forEach(type => {
+        const s = odTypeState(o, type);
+        const deletable = odCurrentPhotos(o, type).filter(src => s.uploaded.includes(odHash(src)) && s.meta.link && s.meta.folderId);
+        if (deletable.length) { items.push({ order: o, type, photos: deletable }); count += deletable.length; }
+        skippedPending += s.newHashes.length;
+      }));
+      return { items, count, skippedPending };
+    }
+    function previewManualDeleteAppPhotos() {
+      if (!isAdminUser()) return;
+      const orders = odManualDeleteOrders();
+      const plan = odManualDeletePlan(orders);
+      if (!plan.count) {
+        alert("所選範圍冇已上載、可以手動刪除嘅 app 相片。未同步新相唔會刪除。");
+        return;
+      }
+      openOneDriveConfirm("手動刪除 app 相片",
+        `會刪除 ${orders.length} 張單入面 ${plan.count} 張已上載相片嘅 app 副本。OneDrive 相片同月結單連結保留。${plan.skippedPending ? `另有 ${plan.skippedPending} 張未同步新相唔會刪。` : ""}`,
+        async () => {
+          plan.items.forEach(({ order, type, photos }) => {
+            const m = odMeta(order)[type];
+            const hashes = photos.map(odHash);
+            m.archivedHashes = [...new Set([...m.archivedHashes, ...hashes])];
+            if (type === "dn") {
+              order.dnPhotos = orderDnPhotos(order).filter(src => !hashes.includes(odHash(src)));
+              order.photos = order.dnPhotos.slice();
+            } else {
+              order.expensePhotos = orderExpensePhotos(order).filter(src => !hashes.includes(odHash(src)));
+            }
+          });
+          renderAll(); renderCustomer(); renderOneDrivePanel();
+          const ok = await pushCloud();
+          const progress = document.getElementById("odProgress");
+          if (progress) progress.textContent = ok
+            ? `已手動刪除 ${plan.count} 張 app 相片副本，OneDrive 連結保留。`
+            : `已喺本機刪除 ${plan.count} 張 app 相片副本，但未同步到雲端；請撳「立即同步」重試，唔好清除瀏覽器資料。`;
+          logMsg(`已手動刪除 ${plan.count} 張 app 相片副本`);
+        });
+    }
+    window.__odTestState = () => state;
+    window.__odTestStats = () => odStats(odEligibleOrders());
+
     function hkDateKey() {
       return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Hong_Kong" });
     }
@@ -618,6 +901,7 @@
       fillUsers();
       renderAccountManager();
       renderAll();
+      if (isAdminUser()) renderOneDrivePanel();
       return ok;
     }
 
@@ -875,6 +1159,7 @@
       document.getElementById("viewCustomer").classList.toggle("hidden", mode !== "customer" || !isAdmin);
       if (mode === "customer" && isAdmin) renderCustomer();
       document.getElementById("viewAdmin").classList.toggle("hidden", mode !== "admin" || !isAdmin);
+      if (mode === "admin" && isAdmin) renderOneDrivePanel();
       document.getElementById("viewStores").classList.toggle("hidden", mode !== "stores" || !isAdmin);
       if (mode === "stores" && isAdmin) renderStores();
       document.getElementById("statsCard").classList.toggle("hidden", mode === "add" || mode === "admin" || mode === "stores" || mode === "month" || mode === "customer");
@@ -926,7 +1211,7 @@
       state.orders.unshift({
         id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
         code, date, store, customer, driverId, qty, amount, expenses, surcharge: Math.max(0, Number(document.getElementById("oSurcharge").value) || 0),
-        photos: [], dnPhotos: [], expensePhotos: [],
+        photos: [], dnPhotos: [], expensePhotos: [], oneDrive: odEmptyMeta(),
         status: "pending",
         signedBy: "",
         signedAt: "",
@@ -1019,6 +1304,10 @@
       document.getElementById("sParking").value = ex.parking || 0;
       document.getElementById("sOther").value = ex.other || 0;
       const sSur=document.getElementById("sSurcharge"); sSur.value=o.surcharge||0; sSur.disabled=currentUser.role!=="admin";
+      const dnArchived = odTypeState(o, "dn").archived.length;
+      const expenseArchived = odTypeState(o, "expense").archived.length;
+      document.getElementById("signDnArchivedNote").textContent = dnArchived ? `已有 ${dnArchived} 張 DN 相已封存，唔可以修改；可以再加新相。` : "";
+      document.getElementById("signExpenseArchivedNote").textContent = expenseArchived ? `已有 ${expenseArchived} 張雜費相已封存，唔可以修改；可以再加新相。` : "";
       document.getElementById("signDnPhotoInput").value = "";
       document.getElementById("signExpensePhotoInput").value = "";
       renderDraftPhotos();
@@ -1075,7 +1364,9 @@
       const files = Array.from(ev.target.files || []);
       let skipped = 0;
       for (const f of files) {
-        if (target.length >= 4) { skipped++; continue; }
+        const signingOrder = state.orders.find(x => x.id === signingOrderId);
+        const archivedCount = signingOrder ? odTypeState(signingOrder, isExpense ? "expense" : "dn").archived.length : 0;
+        if (archivedCount + target.length >= 4) { skipped++; continue; }
         if (!/^image\//.test(f.type) || f.size > 15 * 1024 * 1024) { skipped++; continue; }
         try {
           const dataUrl = await compressImageFile(f);
@@ -1177,7 +1468,7 @@
         const label=STORES[i][0]; const code=label.split(" ")[0];
         if(state.orders.some(o=>o.code===code&&o.date===date)){ dup++; return; }
         const sel=storeSelection[i];
-        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,customer,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],dnPhotos:[],expensePhotos:[],status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
+        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,customer,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],dnPhotos:[],expensePhotos:[],oneDrive:odEmptyMeta(),status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
         added++;
       });
       storeSelection={}; pushCloud(); renderStores();
@@ -1206,7 +1497,7 @@
           code, date: importDate, store: store || "未填分店", customer: customerName || "",
           driverId: drv.id, qty: q, amount: calcRate(q),
           expenses: { tunnel: 0, parking: 0, other: 0 },
-          photos: [], dnPhotos: [], expensePhotos: [], status: "pending", signedBy: "", signedAt: "",
+          photos: [], dnPhotos: [], expensePhotos: [], oneDrive: odEmptyMeta(), status: "pending", signedBy: "", signedAt: "",
           createdAt: new Date().toISOString()
         });
         added++;
@@ -1374,9 +1665,13 @@
                   : `<span class="badge ok">已收 $${r.received.toFixed(2)}，多收 $${Math.abs(r.outstanding).toFixed(2)}</span>`));
         const detail = r.groups.map(g => {
           const drv = state.users.find(u => u.id === g.driverId);
-          const codes = g.orders.map(o => orderPhotoCount(o)
-            ? `<a href="#" style="color:#0563c1;text-decoration:underline;" onclick="openOrderPhoto('${escapeAttr(o.id)}');return false;">${escapeHtml(o.code)}</a>`
-            : escapeHtml(o.code)).join(", ");
+          const codes = g.orders.map(o => {
+            const dnLink = odMeta(o).dn.link;
+            if (dnLink && odKnownPhotoCount(o, "dn")) return `<a href="${escapeAttr(dnLink)}" target="_blank" rel="noopener" style="color:#0563c1;text-decoration:underline;">${escapeHtml(o.code)}</a>`;
+            return orderPhotoCount(o)
+              ? `<a href="#" style="color:#0563c1;text-decoration:underline;" onclick="openOrderPhoto('${escapeAttr(o.id)}');return false;">${escapeHtml(o.code)}</a>`
+              : escapeHtml(o.code);
+          }).join(", ");
           const qtys = g.orders.map(o => Number(o.qty) || 0).join("+");
           const miscText = EXPENSE_MODE === "actual" ? ` + 隧道 $${g.tunnel.toFixed(2)} + 泊車 $${g.parking.toFixed(2)} + 其他雜費 $${g.other.toFixed(2)}` : "";
           return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);">${escapeHtml(g.date)} ｜ ${escapeHtml(g.store)} ｜ DN：${codes} ｜ 司機：${escapeHtml(drv ? drv.name : g.driverId)}<br>箱數 ${escapeHtml(qtys)}${g.count > 1 ? `（合併 ${g.qty} 箱，計一次）` : ""} ｜ Delivery fee $${g.customerFee.toFixed(2)}${miscText} + 附加費 $${g.surcharge.toFixed(2)} = <strong style="color:var(--ink);">$${g.total.toFixed(2)}</strong> ｜ 已簽收 ${g.signed}/${g.count}</div>`;
@@ -1501,75 +1796,66 @@
       const cellStr = (ref, style, v) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
       const cellNum = (ref, style, v, formula) => `<c r="${ref}" s="${style}">${formula ? `<f>${xmlEscape(formula)}</f>` : ""}<v>${v}</v></c>`;
       const cellBlank = (ref, style) => `<c r="${ref}" s="${style}"/>`;
-      const cellLink = (ref, style, location, display) => {
-        const formula = `HYPERLINK("#${location}","${String(display).replace(/"/g, '""')}")`;
-        return `<c r="${ref}" s="${style}" t="str"><f>${xmlEscape(formula)}</f><v>${xmlEscape(display)}</v></c>`;
-      };
-      // 每張有相 DN 獨立一張工作表，撳邊張 DN 就淨係顯示嗰張 DN 嘅 DN／雜費相
-      const photoEntries = [];
-      r.groups.forEach(g => g.orders.forEach(o => {
-        const dnPhotos = orderDnPhotos(o).map(photoBytes).filter(Boolean);
-        const expensePhotos = orderExpensePhotos(o).map(photoBytes).filter(Boolean);
-        const sections = [];
-        if (dnPhotos.length) sections.push({ label: "DN Photos", photos: dnPhotos, labelRow: 0 });
-        if (expensePhotos.length) sections.push({ label: "Expense Photos", photos: expensePhotos, labelRow: 0 });
-        if (sections.length) photoEntries.push({ order: o, group: g, sections, headingRow: 0, statementRow: 0 });
-      }));
-      const usedSheetNames = new Set(["sheet1"]);
-      photoEntries.forEach((entry, entryIndex) => {
-        let baseSheetName = String(entry.order.code || ("DN-" + (entryIndex + 1)))
-          .replace(/[\[\]:*?/\\]/g, "-").replace(/^'+|'+$/g, "").trim().slice(0, 31) || ("DN-" + (entryIndex + 1));
-        let sheetName = baseSheetName, suffix = 2;
-        while (usedSheetNames.has(sheetName.toLowerCase())) {
-          const tail = "-" + suffix++;
-          sheetName = baseSheetName.slice(0, 31 - tail.length) + tail;
+      const hyperlinkRefs = [];
+      const hyperlinkRels = [];
+      const hyperlinkRelByUrl = new Map();
+      const registerHyperlink = (ref, url) => {
+        if (!hyperlinkRelByUrl.has(url)) {
+          const id = "rId" + (hyperlinkRels.length + 1);
+          hyperlinkRelByUrl.set(url, id);
+          hyperlinkRels.push({ id, url });
         }
-        usedSheetNames.add(sheetName.toLowerCase());
-        entry.sheetName = sheetName;
-        entry.headingRow = 4;
-        let photoRow = 5;
-        entry.sections.forEach(section => {
-          section.labelRow = photoRow;
-          photoRow += 1;
-          section.photos.forEach(p => {
-            p.displayWidth = Math.min(720, Math.max(360, p.width));
-            p.displayHeight = Math.round(p.displayWidth * p.height / p.width);
-            p.anchorRow = photoRow;
-            photoRow += Math.max(1, Math.ceil(p.displayHeight * 0.75 / 100));
-          });
-        });
-        entry.lastRow = photoRow;
-      });
-      const photoByOrderId = new Map(photoEntries.map(e => [e.order.id, e]));
+        hyperlinkRefs.push({ ref, id: hyperlinkRelByUrl.get(url) });
+      };
+      const cellExternalTextLink = (ref, style, url, display) => {
+        registerHyperlink(ref, url);
+        return cellStr(ref, style, display);
+      };
+      const cellExternalNumLink = (ref, style, url, value) => {
+        registerHyperlink(ref, url);
+        return cellNum(ref, style, Number(value) || 0);
+      };
       const merges = ["A1:L1", "A2:L2"];
+      const hint = EXPENSE_MODE === "actual"
+        ? "Photos: tap DN Number or expense amount, then Link (mobile)."
+        : "DN photos: tap DN Number, then Link (mobile).";
       let rowsXml = `<row r="1" ht="28" customHeight="1">${cellStr("A1", 1, title)}${cols.slice(1).map(c => cellBlank(c + "1", 1)).join("")}</row>`;
-      rowsXml += `<row r="2" ht="18" customHeight="1">${cellStr("A2", 9, "DN photos: tap DN Number, then Link (mobile).")}${cols.slice(1).map(c => cellBlank(c + "2", 9)).join("")}</row>`;
+      rowsXml += `<row r="2" ht="18" customHeight="1">${cellStr("A2", 9, hint)}${cols.slice(1).map(c => cellBlank(c + "2", 9)).join("")}</row>`;
       rowsXml += `<row r="3" ht="30" customHeight="1">${headers.map((h, i) => cellStr(cols[i] + "3", 2, h)).join("")}</row>`;
       let row = 4;
       r.groups.forEach(g => {
         const startRow = row;
         const [gy, gm, gd] = String(g.date).split("-").map(Number);
         const serial = Math.round(Date.UTC(gy, gm - 1, gd) / 86400000) + 25569;
+        const expenseLink = EXPENSE_MODE === "actual" ? odGroupExpenseLink(g) : "";
+        const allExpenseZero = !g.tunnel && !g.parking && !g.other;
+        const expenseCell = (col, value, isOther) => {
+          if (EXPENSE_MODE !== "actual") return cellBlank(col + startRow, 6);
+          if (expenseLink && allExpenseZero) {
+            return isOther ? cellExternalNumLink(col + startRow, 14, expenseLink, 0) : cellBlank(col + startRow, 6);
+          }
+          if (expenseLink && Number(value)) return cellExternalNumLink(col + startRow, 13, expenseLink, value);
+          return cellNum(col + startRow, 6, value);
+        };
         g.orders.forEach((o, oi) => {
-          const entry = photoByOrderId.get(o.id);
-          if (entry) entry.statementRow = row;
+          const dnLink = odMeta(o).dn.link;
           rowsXml += `<row r="${row}" ht="20" customHeight="1">` +
             (oi === 0 ? cellNum("A" + row, 5, serial) : cellBlank("A" + row, 5)) +
             (oi === 0 ? cellStr("B" + row, 3, g.store) : cellBlank("B" + row, 3)) +
-            (entry ? cellLink("C" + row, 12, `'${entry.sheetName.replace(/'/g, "''")}'!A${entry.headingRow}`, o.code) : cellStr("C" + row, 3, o.code)) +
+            (dnLink ? cellExternalTextLink("C" + row, 12, dnLink, o.code) : cellStr("C" + row, 3, o.code)) +
             cellBlank("D" + row, 3) +
             cellNum("E" + row, 4, Number(o.qty) || 0) +
             (oi === 0 ? cellNum("F" + row, 4, g.qty) : cellBlank("F" + row, 4)) +
             (oi === 0 ? cellNum("G" + row, 6, g.customerFee, `220+MAX(0,F${startRow}-10)*10`) : cellBlank("G" + row, 6)) +
-            (oi === 0 && EXPENSE_MODE === "actual" ? cellNum("H" + row, 6, g.tunnel) : cellBlank("H" + row, 6)) +
-            (oi === 0 && EXPENSE_MODE === "actual" ? cellNum("I" + row, 6, g.parking) : cellBlank("I" + row, 6)) +
-            (oi === 0 && EXPENSE_MODE === "actual" ? cellNum("J" + row, 6, g.other) : cellBlank("J" + row, 6)) +
+            (oi === 0 ? expenseCell("H", g.tunnel, false) : cellBlank("H" + row, 6)) +
+            (oi === 0 ? expenseCell("I", g.parking, false) : cellBlank("I" + row, 6)) +
+            (oi === 0 ? expenseCell("J", g.other, true) : cellBlank("J" + row, 6)) +
             (oi === 0 ? cellNum("K" + row, 6, g.surcharge) : cellBlank("K" + row, 6)) +
             (oi === 0 ? cellNum("L" + row, 6, g.total, `SUM(G${startRow}:K${startRow})`) : cellBlank("L" + row, 6)) +
             `</row>`;
           row++;
         });
-        if (g.count > 1) ["A","B","D","F","G","H","I","J","K","L"].forEach(c => merges.push(`${c}${startRow}:${c}${row - 1}`));
+        if (g.count > 1) ["A","B","D","F","G","K","L"].forEach(c => merges.push(`${c}${startRow}:${c}${row - 1}`));
       });
       const totalRow = row;
       const firstData = 4, lastData = totalRow - 1;
@@ -1585,47 +1871,18 @@
         rowsXml += `<row r="${br}">${cellStr("A" + br, i === 0 ? 11 : 3, line)}${cellBlank("B" + br, 3)}</row>`;
       });
       const widths = [12, 34, 24, 3, 14, 15, 15, 11, 11, 15, 16, 15];
-      const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:L${totalRow + 5}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsXml}</sheetData><mergeCells count="${merges.length}">${merges.map(mg => `<mergeCell ref="${mg}"/>`).join("")}</mergeCells><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
-      const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd-mmm"/><numFmt numFmtId="165" formatCode="_($* #,##0.00_);_($* (#,##0.00);_($* &quot;-&quot;??_);_(@_)"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Times New Roman"/></font><font><b/><sz val="16"/><name val="Times New Roman"/></font><font><b/><sz val="11"/><name val="Times New Roman"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Times New Roman"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
-      const zipFiles = [
-        { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Default Extension="webp" ContentType="image/webp"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${photoEntries.map((entry, i) => `<Override PartName="/xl/worksheets/sheet${i + 2}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+      const hyperlinksXml = hyperlinkRefs.length ? `<hyperlinks>${hyperlinkRefs.map(h => `<hyperlink ref="${h.ref}" r:id="${h.id}"/>`).join("")}</hyperlinks>` : "";
+      const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:L${totalRow + 5}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsXml}</sheetData><mergeCells count="${merges.length}">${merges.map(mg => `<mergeCell ref="${mg}"/>`).join("")}</mergeCells>${hyperlinksXml}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+      const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="dd-mmm"/><numFmt numFmtId="166" formatCode="&quot;$&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="_($* #,##0.00_);_($* (#,##0.00);_($* &quot;-&quot;??_);_(@_)"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Times New Roman"/></font><font><b/><sz val="16"/><name val="Times New Roman"/></font><font><b/><sz val="11"/><name val="Times New Roman"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Times New Roman"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="15"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="165" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="166" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+      return zipStore([
+        { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
         { name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
-        { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/>${photoEntries.map((entry, i) => `<sheet name="${xmlEscape(entry.sheetName)}" sheetId="${i + 2}" r:id="rId${i + 3}"/>`).join("")}</sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'Sheet1'!$1:$3</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>` },
-        { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${photoEntries.map((entry, i) => `<Relationship Id="rId${i + 3}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 2}.xml"/>`).join("")}</Relationships>` },
+        { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'Sheet1'!$1:$3</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>` },
+        { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
         { name: "xl/worksheets/sheet1.xml", data: sheet },
+        ...(hyperlinkRels.length ? [{ name: "xl/worksheets/_rels/sheet1.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${hyperlinkRels.map(h => `<Relationship Id="${h.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEscape(h.url)}" TargetMode="External"/>`).join("")}</Relationships>` }] : []),
         { name: "xl/styles.xml", data: styles }
-      ];
-      if (photoEntries.length) {
-        let imageNo = 0;
-        photoEntries.forEach((entry, entryIndex) => {
-          const sheetNo = entryIndex + 2;
-          const drawingNo = entryIndex + 1;
-          const o = entry.order, g = entry.group;
-          let photoRowsXml = `<row r="1" ht="28" customHeight="1">${cellStr("A1", 1, "DN / Expense Photos")}</row>`;
-          photoRowsXml += `<row r="2" ht="20" customHeight="1">${cellLink("A2", 12, "Sheet1!A1", "Back to statement")}</row>`;
-          photoRowsXml += `<row r="${entry.headingRow}" ht="22" customHeight="1">${cellStr("A" + entry.headingRow, 11, `${o.code} | ${g.date} | ${g.store}`)}${cellLink("B" + entry.headingRow, 12, `Sheet1!C${entry.statementRow}`, "Back to statement")}</row>`;
-          const drawingAnchors = [];
-          const drawingRels = [];
-          entry.sections.forEach(section => {
-            photoRowsXml += `<row r="${section.labelRow}" ht="21" customHeight="1">${cellStr("A" + section.labelRow, 11, section.label)}</row>`;
-            section.photos.forEach(p => {
-              imageNo++;
-              const relNo = drawingRels.length + 1;
-              const rowsNeeded = Math.max(1, Math.ceil(p.displayHeight * 0.75 / 100));
-              for (let i = 0; i < rowsNeeded; i++) photoRowsXml += `<row r="${p.anchorRow + i}" ht="100" customHeight="1"/>`;
-              drawingAnchors.push(`<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${p.anchorRow - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="${p.displayWidth * 9525}" cy="${p.displayHeight * 9525}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${imageNo + 1}" name="Photo ${xmlEscape(o.code)} ${imageNo}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${relNo}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${p.displayWidth * 9525}" cy="${p.displayHeight * 9525}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`);
-              drawingRels.push(`<Relationship Id="rId${relNo}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${imageNo}.${p.ext}"/>`);
-              zipFiles.push({ name: `xl/media/image${imageNo}.${p.ext}`, data: p.bytes });
-            });
-          });
-          const photoSheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B${entry.lastRow}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="95" customWidth="1"/><col min="2" max="2" width="18" customWidth="1"/></cols><sheetData>${photoRowsXml}</sheetData><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/><drawing r:id="rId1"/></worksheet>`;
-          zipFiles.push({ name: `xl/worksheets/sheet${sheetNo}.xml`, data: photoSheet });
-          zipFiles.push({ name: `xl/worksheets/_rels/sheet${sheetNo}.xml.rels`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingNo}.xml"/></Relationships>` });
-          zipFiles.push({ name: `xl/drawings/drawing${drawingNo}.xml`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${drawingAnchors.join("")}</xdr:wsDr>` });
-          zipFiles.push({ name: `xl/drawings/_rels/drawing${drawingNo}.xml.rels`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRels.join("")}</Relationships>` });
-        });
-      }
-      return zipStore(zipFiles);
+      ]);
     }
     function openOrderPhoto(orderId) {
       const o = state.orders.find(x => x.id === orderId);
@@ -2056,52 +2313,46 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
   <script>
-    // ===== OneDrive 真連接測試（管理員專用；只處理測試資料夾）=====
+    // ===== OneDrive 真連接（管理員專用；批次上載／同步）=====
     const OD_CLIENT_ID = "a45ea2f6-c460-457a-9cc1-388afeab3006";
     const OD_SCOPES = ["openid", "profile", "offline_access", "User.Read", "Files.ReadWrite"];
     const OD_TEST_FOLDER = "Tung Yun Logistics Test";
-    const OD_TEST_PATH = OD_TEST_FOLDER + "/Tung Shing/2026-12/2026-12-30/DN-TEST-001/DN Photos";
     let odMsal = null;
     let odAccount = null;
-    let odTestFolderId = localStorage.getItem("tungyun_od_test_folder_id") || "";
+    let odFolderCache = new Map();
 
-    function odSetStatus(text) {
-      const el = document.getElementById("odTestStatus");
+    function odSetAccountStatus(text) {
+      const el = document.getElementById("odAccountStatus");
       if (el) el.textContent = text;
     }
-    function odRedirectUri() {
-      return location.origin + location.pathname;
+    function odSetProgress(text) {
+      const el = document.getElementById("odProgress");
+      if (el) el.textContent = text;
     }
+    function odRedirectUri() { return location.origin + location.pathname; }
     async function odInit() {
       if (!window.msal || !window.msal.PublicClientApplication) throw new Error("Microsoft 登入元件載入失敗，請檢查網絡後再試。");
       if (!odMsal) {
         odMsal = new window.msal.PublicClientApplication({
-          auth: {
-            clientId: OD_CLIENT_ID,
-            authority: "https://login.microsoftonline.com/consumers",
-            redirectUri: odRedirectUri()
-          },
+          auth: { clientId: OD_CLIENT_ID, authority: "https://login.microsoftonline.com/consumers", redirectUri: odRedirectUri() },
           cache: { cacheLocation: "localStorage", storeAuthStateInCookie: false }
         });
         await odMsal.initialize();
         const redirectResult = await odMsal.handleRedirectPromise();
-        if (redirectResult && redirectResult.account) {
-          odAccount = redirectResult.account;
-          odMsal.setActiveAccount(odAccount);
-        }
+        if (redirectResult && redirectResult.account) odAccount = redirectResult.account;
         const accounts = odMsal.getAllAccounts();
-        if (accounts.length) {
-          odAccount = accounts[0];
-          odMsal.setActiveAccount(odAccount);
-        }
+        if (!odAccount && accounts.length) odAccount = accounts[0];
+        if (odAccount) odMsal.setActiveAccount(odAccount);
       }
       return odMsal;
+    }
+    function odSavePendingAction(action) {
+      try { sessionStorage.setItem("tungyun_od_pending_action", JSON.stringify(action || { kind: "connect" })); } catch (e) {}
     }
     async function odToken() {
       const app = await odInit();
       if (!odAccount) {
-        sessionStorage.setItem("tungyun_od_test_pending", "1");
-        odSetStatus("正在跳去 Microsoft 登入，登入後會自動返嚟繼續測試…");
+        odSetAccountStatus("正在跳去 Microsoft 登入，登入後會自動返嚟繼續…");
         await app.loginRedirect({ scopes: OD_SCOPES, prompt: "select_account" });
         throw new Error("正在跳去 Microsoft 登入");
       }
@@ -2109,25 +2360,26 @@
         const result = await app.acquireTokenSilent({ scopes: OD_SCOPES, account: odAccount });
         return result.accessToken;
       } catch (e) {
-        sessionStorage.setItem("tungyun_od_test_pending", "1");
-        odSetStatus("需要 Microsoft 授權，正在跳去授權頁，之後會自動返嚟繼續測試…");
+        odSetAccountStatus("需要 Microsoft 授權，正在跳去授權頁，之後會自動返嚟繼續…");
         await app.acquireTokenRedirect({ scopes: OD_SCOPES, account: odAccount });
         throw new Error("正在跳去 Microsoft 授權");
       }
     }
-    async function odGraph(path, options = {}) {
+    async function odGraph(path, options = {}, retry = 0) {
       const token = await odToken();
       const res = await fetch("https://graph.microsoft.com/v1.0" + path, {
         ...options,
-        headers: {
-          Authorization: "Bearer " + token,
-          ...(options.headers || {})
-        }
+        headers: { Authorization: "Bearer " + token, ...(options.headers || {}) }
       });
       const text = await res.text();
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
       if (!res.ok) {
+        if ((res.status === 429 || res.status >= 500) && retry < 3) {
+          const retryAfter = Number(res.headers && res.headers.get ? res.headers.get("Retry-After") : 0);
+          await new Promise(r => setTimeout(r, Math.min(15000, Math.max(1000, (retryAfter || (retry + 1) * 2) * 1000))));
+          return odGraph(path, options, retry + 1);
+        }
         const msg = data && data.error ? (data.error.code + ": " + data.error.message) : text;
         const err = new Error("Microsoft Graph " + res.status + " " + msg);
         err.status = res.status;
@@ -2136,141 +2388,342 @@
       }
       return data;
     }
-    function odEncodePath(path) {
-      return path.split("/").map(encodeURIComponent).join("/");
-    }
+    function odEncodePath(path) { return path.split("/").map(encodeURIComponent).join("/"); }
     async function odGetByPath(path) {
-      try {
-        return await odGraph("/me/drive/root:/" + odEncodePath(path));
-      } catch (e) {
-        if (e.status === 404) return null;
-        throw e;
-      }
+      try { return await odGraph("/me/drive/root:/" + odEncodePath(path)); }
+      catch (e) { if (e.status === 404) return null; throw e; }
+    }
+    async function odGetById(id) {
+      if (!id) return null;
+      try { return await odGraph("/me/drive/items/" + encodeURIComponent(id)); }
+      catch (e) { if (e.status === 404) return null; throw e; }
     }
     async function odEnsureFolder(path) {
+      if (odFolderCache.has(path)) return odFolderCache.get(path);
       const existing = await odGetByPath(path);
-      if (existing) return existing;
+      if (existing) { odFolderCache.set(path, existing); return existing; }
       const parts = path.split("/");
       const name = parts.pop();
       const parentPath = parts.join("/");
       const parent = parentPath ? await odEnsureFolder(parentPath) : null;
       const endpoint = parent ? `/me/drive/items/${encodeURIComponent(parent.id)}/children` : "/me/drive/root/children";
       try {
-        return await odGraph(endpoint, {
+        const created = await odGraph(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" })
         });
+        odFolderCache.set(path, created);
+        return created;
       } catch (e) {
-        if (e.status === 409) return odGetByPath(path);
+        if (e.status === 409) {
+          const found = await odGetByPath(path);
+          if (found) { odFolderCache.set(path, found); return found; }
+        }
         throw e;
       }
     }
-    function odTestImageBlob() {
-      return new Promise((resolve, reject) => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 900; canvas.height = 560;
-        const ctx = canvas.getContext("2d");
-        ctx.fillStyle = "#fff7ed"; ctx.fillRect(0, 0, 900, 560);
-        ctx.fillStyle = "#92400e"; ctx.fillRect(0, 0, 900, 110);
-        ctx.fillStyle = "#ffffff"; ctx.font = "bold 44px sans-serif";
-        ctx.fillText("Tung Yun Logistics", 48, 70);
-        ctx.fillStyle = "#1f2937"; ctx.font = "bold 38px sans-serif";
-        ctx.fillText("OneDrive Test Photo", 48, 190);
-        ctx.font = "30px sans-serif";
-        ctx.fillText("DN-TEST-001", 48, 260);
-        ctx.fillText("2026-12-30", 48, 320);
-        ctx.fillText("This is only a connection test.", 48, 390);
-        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("產生測試相失敗")), "image/jpeg", 0.9);
-      });
-    }
-    function odExpiryDate() {
-      // 2026-12 月尾起計 60 日：2027-03-01 00:00 香港時間
-      return "2027-03-01T00:00:00+08:00";
-    }
-    async function runOneDriveRealTest() {
-      if (!currentUser || currentUser.role !== "admin") { alert("只有管理員可以做 OneDrive 測試"); return; }
-      const resultEl = document.getElementById("odTestResult");
-      resultEl.innerHTML = "";
-      try {
-        odSetStatus("正在登入 Microsoft…");
-        const me = await odGraph("/me?$select=displayName,userPrincipalName");
-        odSetStatus("已登入：" + (me.displayName || me.userPrincipalName || "Microsoft 帳戶") + "\n正在建立測試資料夾…");
-        const folder = await odEnsureFolder(OD_TEST_PATH);
-        const testRoot = await odGetByPath(OD_TEST_FOLDER);
-        if (testRoot) {
-          odTestFolderId = testRoot.id;
-          localStorage.setItem("tungyun_od_test_folder_id", odTestFolderId);
+    async function odResolveFolder(meta, desiredPath) {
+      // 已有 folderId 就沿用；客人／日期／DN 改咗就搬資料夾，唔會令已封存相消失。
+      if (meta.folderId) {
+        const item = await odGetById(meta.folderId);
+        if (item) {
+          if (meta.folder !== desiredPath) {
+            const parts = desiredPath.split("/");
+            const name = parts.pop();
+            const parent = await odEnsureFolder(parts.join("/"));
+            const moved = await odGraph("/me/drive/items/" + encodeURIComponent(item.id), {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ name, parentReference: { id: parent.id } })
+            });
+            odFolderCache.set(desiredPath, moved);
+            return moved;
+          }
+          odFolderCache.set(desiredPath, item);
+          return item;
         }
-        odSetStatus("資料夾已建立，正在上載一張測試相…");
-        const blob = await odTestImageBlob();
-        const filePath = OD_TEST_PATH + "/DN-TEST-001.jpg";
-        const uploaded = await odGraph("/me/drive/root:/" + odEncodePath(filePath) + ":/content", {
+      }
+      return odEnsureFolder(desiredPath);
+    }
+    async function odListChildren(folderId) {
+      const items = [];
+      let path = `/me/drive/items/${encodeURIComponent(folderId)}/children?$select=id,name,file,folder&$top=200`;
+      while (path) {
+        const data = await odGraph(path);
+        (data.value || []).forEach(x => items.push(x));
+        const next = data["@odata.nextLink"] || "";
+        path = next ? next.replace("https://graph.microsoft.com/v1.0", "") : "";
+      }
+      return items;
+    }
+    function odPhotoBlob(dataUrl) {
+      const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ""));
+      if (!m) throw new Error("相片格式唔支援上載");
+      const bin = atob(m[2]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return { blob: new Blob([bytes], { type: "image/" + m[1] }), ext: m[1] === "jpeg" ? "jpg" : m[1], mime: "image/" + m[1] };
+    }
+    function odHashFromFileName(name) {
+      const m = /-(h[a-z0-9]+_\d+)\.(jpg|png|webp)$/i.exec(String(name || ""));
+      return m ? m[1] : "";
+    }
+    async function odEnsureLink(folder, meta, date) {
+      const expiresAt = odExpiryForDate(date);
+      const permission = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/createLink`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "view", scope: "anonymous", expirationDateTime: odExpiryDateTimeForDate(date) })
+      });
+      const link = permission && permission.link ? permission.link.webUrl : "";
+      if (!link) throw new Error("Microsoft 冇回傳分享連結");
+      let expiry = permission.expirationDateTime || (permission.link && permission.link.expirationDateTime) || "";
+      const permissionId = permission.id || "";
+      if (permissionId && (!expiry || !String(expiry).startsWith(expiresAt))) {
+        try {
+          const updated = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/permissions/${encodeURIComponent(permissionId)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ expirationDateTime: odExpiryDateTimeForDate(date) })
+          });
+          expiry = updated.expirationDateTime || expiry;
+        } catch (e) { /* 下面再讀一次確認 */ }
+        if (!expiry || !String(expiry).startsWith(expiresAt)) {
+          try {
+            const checked = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/permissions/${encodeURIComponent(permissionId)}`);
+            expiry = checked.expirationDateTime || expiry;
+          } catch (e) {}
+        }
+      }
+      meta.link = link;
+      meta.permissionId = permissionId;
+      meta.expiresAt = expiresAt;
+      meta.expiryVerified = Boolean(expiry && String(expiry).startsWith(expiresAt));
+      if (!meta.expiryVerified) throw new Error("連結已建立，但 Microsoft 未確認 60 日到期日；請再撳補上載重試");
+      return permission;
+    }
+    async function odRemoveLink(folder, meta) {
+      if (meta.permissionId && folder && folder.id) {
+        try { await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/permissions/${encodeURIComponent(meta.permissionId)}`, { method: "DELETE" }); }
+        catch (e) { if (e.status !== 404) throw e; }
+      }
+      meta.link = "";
+      meta.permissionId = "";
+      meta.expiryVerified = false;
+    }
+    async function odSyncTask(task) {
+      const orders = task.kind === "dn" ? [task.order] : task.group.orders;
+      const type = task.kind;
+      const folderPath = task.kind === "dn" ? odDnFolder(task.order) : odExpenseFolder(task.group);
+      const date = task.kind === "dn" ? task.order.date : task.group.date;
+      const primaryMeta = odMeta(orders[0])[type];
+      const folder = await odResolveFolder(primaryMeta, folderPath);
+      const currentByHash = new Map();
+      const archived = new Set();
+      const previouslyUploaded = new Set();
+      orders.forEach(o => {
+        const s = odTypeState(o, type);
+        s.archived.forEach(h => archived.add(h));
+        s.uploaded.forEach(h => previouslyUploaded.add(h));
+        odCurrentPhotos(o, type).forEach(src => currentByHash.set(odHash(src), src));
+      });
+      const desired = new Set([...archived, ...currentByHash.keys()]);
+      const children = await odListChildren(folder.id);
+      const existingByHash = new Map();
+      children.forEach(item => {
+        const h = odHashFromFileName(item.name);
+        if (h && item.file) existingByHash.set(h, item);
+      });
+      let uploaded = 0, deleted = 0;
+      for (const [hash, src] of currentByHash.entries()) {
+        if (existingByHash.has(hash)) continue;
+        const photo = odPhotoBlob(src);
+        const code = odSafeFolderPart(orders.find(o => odCurrentHashes(o, type).includes(hash))?.code || "DN", "DN");
+        const fileName = `${code}-${hash}.${photo.ext}`;
+        await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}:/${encodeURIComponent(fileName)}:/content`, {
           method: "PUT",
-          headers: { "Content-Type": "image/jpeg" },
-          body: blob
+          headers: { "Content-Type": photo.mime },
+          body: photo.blob
         });
-        odSetStatus("測試相已上載，正在建立任何人可檢視／下載連結…");
-        const permission = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/createLink`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "view", scope: "anonymous", expirationDateTime: odExpiryDate() })
+        uploaded++;
+      }
+      for (const hash of previouslyUploaded) {
+        if (desired.has(hash)) continue;
+        const item = existingByHash.get(hash);
+        if (item) {
+          await odGraph("/me/drive/items/" + encodeURIComponent(item.id), { method: "DELETE" });
+          deleted++;
+        }
+      }
+      const missingArchived = [...archived].filter(h => !existingByHash.has(h) && !currentByHash.has(h));
+      if (missingArchived.length) throw new Error(`有 ${missingArchived.length} 張已封存相喺 OneDrive 搵唔返，app 副本已刪除，未能自動還原`);
+      const shared = {
+        folder: folderPath,
+        folderId: folder.id,
+        failed: false,
+        lastSyncAt: new Date().toISOString()
+      };
+      orders.forEach(o => {
+        const m = odMeta(o)[type];
+        Object.assign(m, shared);
+        // 合併雜費共用資料夾／連結，但每張單只記錄自己相片，待同步先唔會誤判其他單相片被刪。
+        m.uploadedHashes = [...new Set([...(m.archivedHashes || []), ...odCurrentHashes(o, type)])];
+      });
+      if (desired.size) {
+        await odEnsureLink(folder, primaryMeta, date);
+        orders.forEach(o => {
+          const m = odMeta(o)[type];
+          m.link = primaryMeta.link;
+          m.permissionId = primaryMeta.permissionId;
+          m.expiresAt = primaryMeta.expiresAt;
+          m.expiryVerified = primaryMeta.expiryVerified;
         });
-        const link = permission && permission.link ? permission.link.webUrl : "";
-        const expiry = permission && permission.link ? permission.link.expirationDateTime : "";
-        if (!link) throw new Error("Microsoft 冇回傳分享連結");
-        odSetStatus("測試成功：登入、建立資料夾、上載相片同建立連結全部完成。");
-        resultEl.innerHTML =
-          `<div class="muted">OneDrive 路徑：${escapeHtml(OD_TEST_PATH)}/DN-TEST-001.jpg</div>` +
-          `<div class="muted">檔案 ID：${escapeHtml(uploaded.id || "")}</div>` +
-          `<div class="muted">連結到期（Microsoft 回傳）：${escapeHtml(expiry || "冇顯示")}</div>` +
-          `<p><a href="${escapeHtml(link)}" target="_blank" rel="noopener">開啟 OneDrive 測試資料夾連結</a></p>` +
-          `<div class="muted">請用未登入 Microsoft 嘅瀏覽器／私密模式開上面連結，確認任何人睇到同下載到張測試相。</div>`;
-        logMsg("OneDrive 真連接測試成功，測試相已上載並建立連結");
+      } else {
+        await odRemoveLink(folder, primaryMeta);
+        orders.forEach(o => {
+          const m = odMeta(o)[type];
+          m.link = ""; m.permissionId = ""; m.expiresAt = odExpiryForDate(date); m.expiryVerified = false;
+        });
+      }
+      return { uploaded, deleted };
+    }
+    function odTaskPending(task) {
+      if (task.kind === "dn") {
+        const m = odMeta(task.order).dn;
+        return odTypeState(task.order, "dn").pending > 0 || (odKnownPhotoCount(task.order, "dn") > 0 && m.folder !== odDnFolder(task.order));
+      }
+      const folder = odExpenseFolder(task.group);
+      return task.group.orders.some(o => odTypeState(o, "expense").pending > 0 ||
+        (odKnownPhotoCount(o, "expense") > 0 && odMeta(o).expense.folder !== folder));
+    }
+    async function odRunSync(orders, label, action) {
+      if (!isAdminUser() || odSyncRunning) return;
+      odSavePendingAction(action || { kind: "all" });
+      const selectedIds = new Set(orders.map(o => o.id));
+      const groups = groupedOrders(odEligibleOrders()).filter(g => g.orders.some(o => selectedIds.has(o.id)));
+      const tasks = [];
+      groups.forEach(g => {
+        g.orders.forEach(o => {
+          const task = { kind: "dn", order: o, group: g, label: `${o.code} DN 相` };
+          if (selectedIds.has(o.id) && odTaskPending(task)) tasks.push(task);
+        });
+        const expenseTask = { kind: "expense", group: g, label: `${g.orders.map(o => o.code).join("+")} 雜費相` };
+        if (odTaskPending(expenseTask)) tasks.push(expenseTask);
+      });
+      if (!tasks.length) {
+        odSetProgress(`${label}：冇待同步相片，已上載嘅全部跳過。`);
+        renderOneDrivePanel();
+        return;
+      }
+      odSyncRunning = true;
+      ["odSyncSelectedBtn", "odSyncAllBtn"].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = true; });
+      let done = 0, uploaded = 0, deleted = 0, failed = 0;
+      const failures = [];
+      try {
+        odSetProgress(`${label}：正在檢查 Microsoft 帳戶…`);
+        const me = await odGraph("/me?$select=displayName,userPrincipalName");
+        odSetAccountStatus("Microsoft 帳戶：已登入 " + (me.displayName || me.userPrincipalName || ""));
+        if (!pendingSync) await pullCloud();
+        // pull 後訂單物件可能換咗，重新按 id 對返 tasks
+        tasks.forEach(task => {
+          if (task.order) task.order = state.orders.find(o => o.id === task.order.id) || task.order;
+          if (task.group) task.group = groupedOrders(odEligibleOrders()).find(g => g.key === task.group.key) || task.group;
+        });
+        for (const task of tasks) {
+          odSetProgress(`${label}：處理緊 ${done + 1}／${tasks.length} — ${task.label}\n已上載 ${uploaded} 張、同步刪除 ${deleted} 張、失敗 ${failed} 項`);
+          try {
+            const r = await odSyncTask(task);
+            uploaded += r.uploaded;
+            deleted += r.deleted;
+          } catch (e) {
+            if (String(e.message || "").includes("正在跳去 Microsoft")) throw e;
+            failed++;
+            failures.push(task.label + "：" + (e.message || String(e)));
+            const targets = task.kind === "dn" ? [task.order] : task.group.orders;
+            targets.forEach(o => { odMeta(o)[task.kind].failed = true; });
+          }
+          done++;
+          saveLocal();
+          renderOneDrivePanel();
+          if (done % 20 === 0) await pushCloud();
+        }
+        const cloudOk = await pushCloud();
+        renderAll(); renderCustomer(); renderOneDrivePanel();
+        odSetProgress((failed
+          ? `${label}完成：上載 ${uploaded} 張、同步刪除 ${deleted} 張、失敗 ${failed} 項。再撳補上載可以重試。\n` + failures.slice(0, 5).join("\n")
+          : `${label}完成：上載 ${uploaded} 張、同步刪除 ${deleted} 張，冇失敗。`) +
+          (cloudOk ? "" : "\n注意：OneDrive 已處理，但 app 資料未同步到雲端；請撳「立即同步」重試，唔好清除瀏覽器資料。"));
+        logMsg(`OneDrive 同步：上載 ${uploaded}，刪除 ${deleted}，失敗 ${failed}`);
       } catch (e) {
-        console.error(e);
-        odSetStatus("測試失敗：" + (e && e.message ? e.message : String(e)));
-        resultEl.innerHTML = `<div class="muted">請 cap 低呢個錯誤訊息俾布甸，唔好重複撳好多次。</div>`;
+        if (!String(e.message || "").includes("正在跳去 Microsoft")) {
+          odSetProgress(`${label}失敗：${e.message || String(e)}\n請 cap 低呢個錯誤訊息俾布甸，唔好重複撳好多次。`);
+        }
+      } finally {
+        odSyncRunning = false;
+        ["odSyncSelectedBtn", "odSyncAllBtn"].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = false; });
+      }
+    }
+    function syncOneDriveSelected() {
+      const action = { kind: "selected", start: document.getElementById("odStartDate")?.value || "", end: document.getElementById("odEndDate")?.value || "", customer: document.getElementById("odCustomer")?.value || "" };
+      return odRunSync(odSelectedOrders(), "所選範圍同步", action);
+    }
+    function syncOneDriveCatchUp() { return odRunSync(odEligibleOrders(), "補上載所有未上載／待同步", { kind: "all" }); }
+    async function connectOneDrive() {
+      if (!isAdminUser()) { alert("只有管理員可以連接 OneDrive"); return; }
+      odSavePendingAction({ kind: "connect" });
+      try {
+        odSetAccountStatus("正在檢查 Microsoft 帳戶…");
+        const me = await odGraph("/me?$select=displayName,userPrincipalName");
+        odSetAccountStatus("Microsoft 帳戶：已登入 " + (me.displayName || me.userPrincipalName || ""));
+      } catch (e) {
+        if (!String(e.message || "").includes("正在跳去 Microsoft")) odSetAccountStatus("Microsoft 登入失敗：" + (e.message || String(e)));
+      }
+    }
+    async function deleteOneDriveRealTest() {
+      if (!isAdminUser()) { alert("只有管理員可以刪除 OneDrive 測試資料夾"); return; }
+      if (!confirm("確定刪除 OneDrive 入面成個 Tung Yun Logistics Test 測試資料夾？真訂單相唔會受影響。")) return;
+      try {
+        odSetProgress("正在刪除 OneDrive 測試資料夾…");
+        const folder = await odGetByPath(OD_TEST_FOLDER);
+        if (!folder) { odSetProgress("搵唔到測試資料夾，可能已經刪除。"); return; }
+        await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}`, { method: "DELETE" });
+        odFolderCache.clear();
+        odSetProgress("OneDrive 測試資料夾已刪除。");
+      } catch (e) {
+        odSetProgress("刪除測試資料夾失敗：" + (e.message || String(e)));
       }
     }
     window.addEventListener("load", async () => {
       try {
         await odInit();
-        if (sessionStorage.getItem("tungyun_od_test_pending") === "1" && odAccount) {
-          sessionStorage.removeItem("tungyun_od_test_pending");
+        if (odAccount) odSetAccountStatus("Microsoft 帳戶：已登入 " + (odAccount.name || odAccount.username || ""));
+        let action = null;
+        try { action = JSON.parse(sessionStorage.getItem("tungyun_od_pending_action") || "null"); } catch (e) {}
+        if (action && odAccount) {
+          sessionStorage.removeItem("tungyun_od_pending_action");
           let tries = 0;
           const timer = setInterval(() => {
             tries++;
             if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "admin") {
               clearInterval(timer);
-              runOneDriveRealTest();
+              renderOneDrivePanel();
+              if (action.kind === "selected") {
+                if (action.start) document.getElementById("odStartDate").value = action.start;
+                if (action.end) document.getElementById("odEndDate").value = action.end;
+                renderOneDrivePanel();
+                if (action.customer) document.getElementById("odCustomer").value = action.customer;
+                syncOneDriveSelected();
+              } else if (action.kind === "all") syncOneDriveCatchUp();
+              else connectOneDrive();
             } else if (tries > 30) {
               clearInterval(timer);
-              odSetStatus("Microsoft 已登入。請先登入管理員帳號，再去「管理／匯入／匯出」撳 OneDrive 測試掣。");
+              odSetAccountStatus("Microsoft 已登入。請先登入管理員帳號，再去「管理／匯入／匯出」使用 OneDrive 面板。");
             }
           }, 500);
         }
-      } catch (e) {
-        console.error(e);
-      }
+      } catch (e) { console.error(e); }
     });
-    async function deleteOneDriveRealTest() {
-      if (!currentUser || currentUser.role !== "admin") { alert("只有管理員可以刪除 OneDrive 測試資料夾"); return; }
-      if (!confirm("確定刪除 OneDrive 入面成個 Tung Yun Logistics Test 測試資料夾？真訂單相唔會受影響。")) return;
-      try {
-        odSetStatus("正在刪除 OneDrive 測試資料夾…");
-        const folder = await odGetByPath(OD_TEST_FOLDER);
-        if (!folder) { odSetStatus("搵唔到測試資料夾，可能已經刪除。"); return; }
-        await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}`, { method: "DELETE" });
-        localStorage.removeItem("tungyun_od_test_folder_id");
-        odTestFolderId = "";
-        document.getElementById("odTestResult").innerHTML = "";
-        odSetStatus("OneDrive 測試資料夾已刪除。");
-      } catch (e) {
-        console.error(e);
-        odSetStatus("刪除失敗：" + (e && e.message ? e.message : String(e)));
-      }
-    }
   </script>
 
 </body>
