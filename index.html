@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>東潤物流 司機版</title>
+  <title>東潤物流 司機版（雜費實報實銷版）</title>
   <style>
     :root { --bg:#f6f2eb; --card:#fff; --ink:#1f2937; --muted:#6b7280; --brand:#92400e; --brand-2:#b45309; --ok:#059669; --err:#dc2626; --warn:#d97706; --line:#e5e7eb; }
     * { box-sizing:border-box; }
@@ -53,7 +53,7 @@
         <div>
           <h2 style="margin:0;color:var(--brand);">東潤物流 司機版</h2>
           <div class="muted">請輸入帳號名同密碼</div>
-          <div class="muted" style="font-size:.82rem;margin-top:3px;">真 OneDrive 測試版 2026-12-30｜雜費分攤版</div>
+          <div class="muted" style="font-size:.82rem;margin-top:3px;">真 OneDrive 測試版 2026-12-30｜雜費實報實銷版</div>
         </div>
         <span id="loginSyncBadge" class="badge">請登入</span>
       </div>
@@ -133,7 +133,7 @@
         </div>
         <div id="monthSummary" class="muted" style="margin-bottom:8px;"></div>
         <div id="monthList"></div>
-        <h3 style="margin:16px 0 6px;">司機雜費分攤（已補回／已扣除）</h3>
+        <h3 style="margin:16px 0 6px;">司機月結（雜費實報實銷）</h3>
         <div id="monthDriverList"></div>
         <button class="sec" onclick="exportMonthExcel()">匯出本月統計 Excel</button> <button class="sec" onclick="exportMonthCsv()">匯出本月統計 CSV</button>
       </div>
@@ -145,7 +145,7 @@
           <h3 style="margin:0;">對客月結（按客人）</h3>
           <input id="customerMonthPicker" type="month" style="width:auto;padding:7px 10px;font-size:.88rem;" onchange="renderCustomer()" />
         </div>
-        <div class="muted" style="margin-bottom:8px;">對客月結單 Excel／CSV 全英文，格式：Date／Shipment to／DN Number／Number of carton(s)（逐張單數量）＋Total Cartons Charged（合併總箱數）／Delivery fee／Tunnel／Car park／Other expenses（留空唔收客人）／Additional Charge／Total。同日同舖同司機多張單箱數合併，司機運費同客人 Delivery fee 各計一次（客人 $220 包10箱，超件每箱 $10）。撳 DN Number 可睇 DN／雜費相。只有管理員睇到。</div>
+        <div class="muted" style="margin-bottom:8px;">對客月結單 Excel／CSV 全英文，格式：Date／Shipment to／DN Number／Number of carton(s)（逐張單數量）＋Total Cartons Charged（合併總箱數）／Delivery fee／Tunnel／Car park／Other expenses（實報實銷收客人）／Additional Charge／Total。同日同舖同司機多張單箱數合併，司機運費同客人 Delivery fee 各計一次（客人 $220 包10箱，超件每箱 $10）。撳 DN Number 可睇 DN／雜費相。只有管理員睇到。</div>
         <div id="customerSummary" class="muted" style="margin-bottom:8px;"></div>
         <div id="customerList"></div>
         <div class="row" style="margin-top:10px;">
@@ -343,7 +343,7 @@
     const DB_URL = "https://tung-yun-logistics-default-rtdb.asia-southeast1.firebasedatabase.app";
     const LOCAL_KEY = "tung_yun_logistics_prod_data";
     const SESSION_KEY = "tung_yun_logistics_session";
-    const EXPENSE_MODE = "allocated"; // allocated=雜費分攤；actual=雜費實報實銷
+    const EXPENSE_MODE = "actual"; // allocated=雜費分攤；actual=雜費實報實銷
     // 預設帳號只係雲端無資料時嘅後備名單，密碼喺 Firebase Authentication，唔存喺呢度
     const DEFAULT_USERS = [
       { id: "admin", name: "管理員", role: "admin" },
@@ -1241,11 +1241,9 @@
       const {ym,rows}=monthRows();
       const tot=rows.reduce((t,r)=>({count:t.count+r.count,signed:t.signed+r.signed,amount:t.amount+r.amount,exp:t.exp+r.exp,surcharge:t.surcharge+(r.surcharge||0)}),{count:0,signed:0,amount:0,exp:0,surcharge:0});
       document.getElementById("monthSummary").textContent=`${ym} 全月：${tot.count} 單（已簽收 ${tot.signed}）｜ 運費 $${tot.amount.toFixed(2)} ｜ 雜費 $${tot.exp.toFixed(2)} ｜ 附加費 $${tot.surcharge.toFixed(2)} ｜ 合計 $${(tot.amount+tot.exp+tot.surcharge).toFixed(2)}`;
-      // 司機分攤：全月總雜費 ÷ 全月總單數 = 每單分攤；應得 = 自己運費 + 自己雜費 - 分攤雜費
-      const ymOrders=state.orders.filter(o=>(o.date||"").startsWith(ym)); const feeMap=orderFeeInfoMap(); // 分攤要用全體司機總數計，司機版都一樣
-      const allCount=ymOrders.length;
-      const allExp=ymOrders.reduce((sum,o)=>{const ex=o.expenses||{};return sum+(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);},0);
-      const perOrder=allCount?allExp/allCount:0;
+      // 雜費實報實銷：隧道費、泊車費、其他雜費全數計返畀該司機，唔分攤、冇多除少補
+      // 應得 = 自己運費 + 自己雜費 + 附加費
+      const ymOrders=state.orders.filter(o=>(o.date||"").startsWith(ym)); const feeMap=orderFeeInfoMap();
       const byDriver={};
       state.users.filter(u=>u.role==="driver").forEach(u=>{byDriver[u.id]={driverId:u.id,count:0,amount:0,exp:0,surcharge:0};});
       ymOrders.forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
@@ -1253,9 +1251,9 @@
         byDriver[o.driverId].count++;byDriver[o.driverId].amount+=allocatedDriverFee(o,feeMap);byDriver[o.driverId].exp+=exp;byDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
       const drvRows=Object.values(byDriver).filter(r=>currentUser.role==="admin"||r.driverId===currentUser.id).sort((a,b)=>(b.count-a.count)||String(state.users.find(u=>u.id===a.driverId)?.name||a.driverId).localeCompare(String(state.users.find(u=>u.id===b.driverId)?.name||b.driverId),"zh-Hant"));
       document.getElementById("monthDriverList").innerHTML=drvRows.length?
-        `<div class="muted" style="margin-bottom:6px;">全體司機全月 ${allCount} 單，總雜費 $${allExp.toFixed(2)}，每單分攤 $${perOrder.toFixed(2)}</div>`+
-        drvRows.map(r=>{const drv=state.users.find(u=>u.id===r.driverId);const share=r.count*perOrder;const diff=r.exp-share;const net=r.amount+r.exp+(r.surcharge||0)-share;
-          return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(drv?drv.name:r.driverId)}</strong><span class="badge ok">應得 $${net.toFixed(2)}</span><button class="sec sm" onclick="exportDriverStatement('${escapeAttr(r.driverId)}')">匯出月結單 Excel</button></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount} ｜ 自己雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 分攤雜費 $${share.toFixed(2)} ｜ 雜費${Math.abs(diff)<0.005?"無需補扣":(diff>0?"已補回":"已扣除")+" $"+Math.abs(diff).toFixed(2)}</div></div>`;}).join("")
+        `<div class="muted" style="margin-bottom:6px;">雜費實報實銷，唔分攤。應得 = 運費 + 自己雜費 + 附加費</div>`+
+        drvRows.map(r=>{const drv=state.users.find(u=>u.id===r.driverId);const net=r.amount+r.exp+(r.surcharge||0);
+          return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(drv?drv.name:r.driverId)}</strong><span class="badge ok">應得 $${net.toFixed(2)}</span><button class="sec sm" onclick="exportDriverStatement('${escapeAttr(r.driverId)}')">匯出月結單 Excel</button></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount} ｜ 自己雜費（實報實銷）$${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)}</div></div>`;}).join("")
         :'<div class="muted">呢個月暫無派單</div>';
       document.getElementById("monthList").innerHTML=rows.length?rows.map(r=>{
         const dayByDriver={};
@@ -1263,8 +1261,8 @@
           if(!dayByDriver[o.driverId])dayByDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0,surcharge:0};
           dayByDriver[o.driverId].count++;dayByDriver[o.driverId].amount+=allocatedDriverFee(o,feeMap);dayByDriver[o.driverId].exp+=exp;dayByDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
         const dayRows=Object.values(dayByDriver).filter(x=>currentUser.role==="admin"||x.driverId===currentUser.id);
-        const detail=dayRows.map(x=>{const drv=state.users.find(u=>u.id===x.driverId);const share=x.count*perOrder;const net=x.amount+x.exp+(x.surcharge||0)-share;
-          return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);"><strong style="color:var(--ink);">${escapeHtml(drv?drv.name:x.driverId)}</strong>：${x.count} 單 ｜ 運費 $${x.amount.toFixed(2)} ｜ 自己雜費 $${x.exp.toFixed(2)} ｜ 附加費 $${(x.surcharge||0).toFixed(2)} ｜ 分攤 $${share.toFixed(2)} ｜ 應得 $${net.toFixed(2)}</div>`;}).join("");
+        const detail=dayRows.map(x=>{const drv=state.users.find(u=>u.id===x.driverId);const net=x.amount+x.exp+(x.surcharge||0);
+          return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);"><strong style="color:var(--ink);">${escapeHtml(drv?drv.name:x.driverId)}</strong>：${x.count} 單 ｜ 運費 $${x.amount.toFixed(2)} ｜ 自己雜費（實報實銷）$${x.exp.toFixed(2)} ｜ 附加費 $${(x.surcharge||0).toFixed(2)} ｜ 應得 $${net.toFixed(2)}</div>`;}).join("");
         return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.date)}</strong><span class="badge ${r.signed===r.count?"ok":""}">${r.signed}/${r.count} 已簽收</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount.toFixed(2)} ｜ 雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 合計 $${(r.amount+r.exp+(r.surcharge||0)).toFixed(2)}</div><button class="sec sm" style="margin-top:8px;" onclick="toggleDayDetail(this)">展開每日總結 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div>`;
       }).join(""):'<div class="muted">呢個月暫無派單</div>';
     }
@@ -1953,7 +1951,7 @@
         const parking = Number(ex.parking) || 0;
         const other = Number(ex.other) || 0;
         const expTotal = tunnel + parking + other;
-        const feeInfo = feeMap.get(o.id); const allocFee = allocatedDriverFee(o, feeMap); const total = allocFee + expTotal;
+        const feeInfo = feeMap.get(o.id); const allocFee = allocatedDriverFee(o, feeMap); const total = allocFee + expTotal + (Number(o.surcharge) || 0); // 總結算 = 運費 + 雜費（實報實銷）+ 附加費
         const photoCount = orderPhotoCount(o);
         return [
           o.id, o.code, o.date, o.store, o.driverId, drv ? drv.name : o.driverId,
