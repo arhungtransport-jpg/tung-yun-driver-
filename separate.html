@@ -53,7 +53,7 @@
         <div>
           <h2 style="margin:0;color:var(--brand);">東潤物流 司機版</h2>
           <div class="muted">請輸入帳號名同密碼</div>
-          <div class="muted" style="font-size:.82rem;margin-top:3px;">正式 OneDrive 版 2026-12-30 23:29 到期修正｜雜費實報實銷版</div>
+          <div class="muted" style="font-size:.82rem;margin-top:3px;">正式 OneDrive 版 2026-12-30 23:49 連結及CSV修正｜雜費實報實銷版</div>
         </div>
         <span id="loginSyncBadge" class="badge">請登入</span>
       </div>
@@ -613,7 +613,7 @@
       const list = document.getElementById("odFolderList");
       if (list) list.innerHTML = folders.length
         ? `<strong>已產生 OneDrive 資料夾連結（${folders.length}，只顯示最近 30 個）</strong>` + folders.slice(0, 30).map(x =>
-            `<div class="muted" style="padding:7px 0;border-bottom:1px dashed #bfdbfe;word-break:break-all;">${escapeHtml(x.folder)}<br>到期：${escapeHtml(x.expiresAt)} ｜ <a href="${escapeAttr(x.link)}" target="_blank" rel="noopener">開啟連結</a></div>`).join("")
+            `<div class="muted" style="padding:7px 0;border-bottom:1px dashed #bfdbfe;word-break:break-all;">${escapeHtml(x.folder)}<br>到期：${escapeHtml(x.expiresAt)} ｜ <a href="${escapeAttr(x.link)}" onclick="window.location.assign(this.href);return false;">開啟連結</a></div>`).join("")
         : `<div class="muted">未有已上載資料夾連結</div>`;
     }
     function odManualDeleteOrders() {
@@ -1708,29 +1708,35 @@
       if (!currentUser || currentUser.role !== "admin") return;
       const { ym, rows } = customerRows();
       const displayCustomer = customerDisplayName;
+      const CSV_COLS = 16;
+      const csvRow = cells => {
+        const padded = cells.slice(0, CSV_COLS);
+        while (padded.length < CSV_COLS) padded.push("");
+        return padded.map(csvCell).join(",");
+      };
       const lines = [];
-      lines.push(["Customer Monthly Statement (by customer)", ym].map(csvCell).join(","));
-      lines.push(["Pricing", EXPENSE_MODE === "actual"
+      lines.push(csvRow(["Customer Monthly Statement (by customer)", ym]));
+      lines.push(csvRow(["Pricing", EXPENSE_MODE === "actual"
         ? "Orders for the same date, store, driver and customer are combined. Delivery fee is $220 for the first 10 cartons plus $10 per additional carton, charged once. Tunnel, Car park and Other expenses are charged at cost. Total = Delivery fee + Tunnel + Car park + Other expenses + Additional Charge."
-        : "Orders for the same date, store, driver and customer are combined. Delivery fee is $220 for the first 10 cartons plus $10 per additional carton, charged once. Tunnel, Car park and Other expenses are left blank and are not charged to the customer. Total = Delivery fee + Additional Charge."].map(csvCell).join(","));
-      lines.push("");
-      lines.push(["Customer", "Delivery orders", "Trips", "Signed", "Cartons", "Delivery fee", "Tunnel", "Car park", "Other expenses", "Additional Charge", "Amount receivable", "Amount received", "Outstanding amount", "Payment status", "Payment date"].map(csvCell).join(","));
-      rows.forEach(r => lines.push([
-        displayCustomer(r.customer), r.count, r.groupCount, r.signed, r.qty, r.deliveryFee.toFixed(2),
+        : "Orders for the same date, store, driver and customer are combined. Delivery fee is $220 for the first 10 cartons plus $10 per additional carton, charged once. Tunnel, Car park and Other expenses are left blank and are not charged to the customer. Total = Delivery fee + Additional Charge."]));
+      lines.push(csvRow([]));
+      lines.push(csvRow(["Customer", "Delivery orders", "Trips", "Signed", "Cartons", "", "Delivery fee", "Tunnel", "Car park", "Other expenses", "Additional Charge", "Amount receivable", "Amount received", "Outstanding amount", "Payment status", "Payment date"]));
+      rows.forEach(r => lines.push(csvRow([
+        displayCustomer(r.customer), r.count, r.groupCount, r.signed, r.qty, "", r.deliveryFee.toFixed(2),
         EXPENSE_MODE === "actual" ? r.tunnel.toFixed(2) : "", EXPENSE_MODE === "actual" ? r.parking.toFixed(2) : "", EXPENSE_MODE === "actual" ? r.other.toFixed(2) : "", r.surcharge.toFixed(2),
         r.total.toFixed(2), r.received.toFixed(2), r.outstanding.toFixed(2),
         !r.paid ? "Unpaid" : (Math.abs(r.outstanding) < 0.005 ? "Paid in full" : (r.outstanding > 0 ? "Partly paid" : "Overpaid")),
         r.paidAt || ""
-      ].map(csvCell).join(",")));
+      ])));
       const tot = rows.reduce((t, r) => ({ count: t.count + r.count, groupCount: t.groupCount + r.groupCount, signed: t.signed + r.signed, qty: t.qty + r.qty, deliveryFee: t.deliveryFee + r.deliveryFee, tunnel: t.tunnel + r.tunnel, parking: t.parking + r.parking, other: t.other + r.other, surcharge: t.surcharge + r.surcharge, total: t.total + r.total, received: t.received + r.received, outstanding: t.outstanding + r.outstanding }),
         { count: 0, groupCount: 0, signed: 0, qty: 0, deliveryFee: 0, tunnel: 0, parking: 0, other: 0, surcharge: 0, total: 0, received: 0, outstanding: 0 });
-      lines.push(["Monthly total", tot.count, tot.groupCount, tot.signed, tot.qty, tot.deliveryFee.toFixed(2),
-        EXPENSE_MODE === "actual" ? tot.tunnel.toFixed(2) : "", EXPENSE_MODE === "actual" ? tot.parking.toFixed(2) : "", EXPENSE_MODE === "actual" ? tot.other.toFixed(2) : "", tot.surcharge.toFixed(2), tot.total.toFixed(2), tot.received.toFixed(2), tot.outstanding.toFixed(2), "", ""].map(csvCell).join(","));
-      lines.push("");
-      lines.push(["Customer", "Date", "Shipment to", "DN Number", "", "Number of carton(s)", "Total Cartons Charged", "Delivery fee", "Tunnel", "Car park", "Other expenses", "Additional Charge", "Total"].map(csvCell).join(","));
+      lines.push(csvRow(["Monthly total", tot.count, tot.groupCount, tot.signed, tot.qty, "", tot.deliveryFee.toFixed(2),
+        EXPENSE_MODE === "actual" ? tot.tunnel.toFixed(2) : "", EXPENSE_MODE === "actual" ? tot.parking.toFixed(2) : "", EXPENSE_MODE === "actual" ? tot.other.toFixed(2) : "", tot.surcharge.toFixed(2), tot.total.toFixed(2), tot.received.toFixed(2), tot.outstanding.toFixed(2), "", ""]));
+      lines.push(csvRow([]));
+      lines.push(csvRow(["Customer", "Date", "Shipment to", "DN Number", "Number of carton(s)", "Total Cartons Charged", "Delivery fee", "Tunnel", "Car park", "Other expenses", "Additional Charge", "Total"]));
       rows.forEach(r => r.groups.forEach(g => {
-        lines.push([displayCustomer(r.customer), g.date, g.store, g.orders.map(o => o.code).join(", "), "", g.orders.map(o => Number(o.qty) || 0).join("+"), g.qty,
-          g.customerFee.toFixed(2), EXPENSE_MODE === "actual" ? g.tunnel.toFixed(2) : "", EXPENSE_MODE === "actual" ? g.parking.toFixed(2) : "", EXPENSE_MODE === "actual" ? g.other.toFixed(2) : "", g.surcharge.toFixed(2), g.total.toFixed(2)].map(csvCell).join(","));
+        lines.push(csvRow([displayCustomer(r.customer), g.date, g.store, g.orders.map(o => o.code).join(", "), g.orders.map(o => Number(o.qty) || 0).join("+"), g.qty,
+          g.customerFee.toFixed(2), EXPENSE_MODE === "actual" ? g.tunnel.toFixed(2) : "", EXPENSE_MODE === "actual" ? g.parking.toFixed(2) : "", EXPENSE_MODE === "actual" ? g.other.toFixed(2) : "", g.surcharge.toFixed(2), g.total.toFixed(2)]));
       }));
       const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
       const a = document.createElement("a");
