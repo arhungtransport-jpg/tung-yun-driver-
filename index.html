@@ -370,8 +370,9 @@
     function isAdminUser() { return Boolean(currentUser && currentUser.role === "admin"); }
     function canSign(o) { return Boolean(currentUser && o && (isAdminUser() || o.driverId === currentUser.id)); }
     function orderDnPhotos(o) {
-      const photos = o && Array.isArray(o.dnPhotos) ? o.dnPhotos : (o && Array.isArray(o.photos) ? o.photos : []);
-      return photos.map(safePhotoSrc).filter(Boolean);
+      // 舊版 photos 同新版 dnPhotos 合併讀，避免兩版共用資料庫時舊相被空 dnPhotos 蓋住
+      const photos = [...(o && Array.isArray(o.dnPhotos) ? o.dnPhotos : []), ...(o && Array.isArray(o.photos) ? o.photos : [])];
+      return [...new Set(photos.map(safePhotoSrc).filter(Boolean))];
     }
     function orderExpensePhotos(o) {
       return (o && Array.isArray(o.expensePhotos) ? o.expensePhotos : []).map(safePhotoSrc).filter(Boolean);
@@ -1479,6 +1480,10 @@
       const cellStr = (ref, style, v) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
       const cellNum = (ref, style, v, formula) => `<c r="${ref}" s="${style}">${formula ? `<f>${xmlEscape(formula)}</f>` : ""}<v>${v}</v></c>`;
       const cellBlank = (ref, style) => `<c r="${ref}" s="${style}"/>`;
+      const cellLink = (ref, style, location, display) => {
+        const formula = `HYPERLINK("#${location}","${String(display).replace(/"/g, '""')}")`;
+        return `<c r="${ref}" s="${style}" t="str"><f>${xmlEscape(formula)}</f><v>${xmlEscape(display)}</v></c>`;
+      };
       // 先排 DN 相頁位置，月結單每個 DN 先可以 hyperlink 跳過去
       const photoEntries = [];
       r.groups.forEach(g => g.orders.forEach(o => {
@@ -1507,9 +1512,8 @@
       });
       const photoByOrderId = new Map(photoEntries.map(e => [e.order.id, e]));
       const merges = ["A1:K1", "A2:K2"];
-      const hyperlinks = [];
       let rowsXml = `<row r="1" ht="28" customHeight="1">${cellStr("A1", 1, title)}${cols.slice(1).map(c => cellBlank(c + "1", 1)).join("")}</row>`;
-      rowsXml += `<row r="2" ht="18" customHeight="1">${cellStr("A2", 9, "Click DN Number to view DN / expense photos.")}${cols.slice(1).map(c => cellBlank(c + "2", 9)).join("")}</row>`;
+      rowsXml += `<row r="2" ht="18" customHeight="1">${cellStr("A2", 9, "DN photos: tap DN Number, then Link (mobile).")}${cols.slice(1).map(c => cellBlank(c + "2", 9)).join("")}</row>`;
       rowsXml += `<row r="3" ht="30" customHeight="1">${headers.map((h, i) => cellStr(cols[i] + "3", 2, h)).join("")}</row>`;
       let row = 4;
       r.groups.forEach(g => {
@@ -1518,14 +1522,11 @@
         const serial = Math.round(Date.UTC(gy, gm - 1, gd) / 86400000) + 25569;
         g.orders.forEach((o, oi) => {
           const entry = photoByOrderId.get(o.id);
-          if (entry) {
-            entry.statementRow = row;
-            hyperlinks.push(`<hyperlink ref="C${row}" location="'DN &amp; Expense Photos'!A${entry.headingRow}" display="${xmlEscape(o.code)}"/>`);
-          }
+          if (entry) entry.statementRow = row;
           rowsXml += `<row r="${row}" ht="20" customHeight="1">` +
             (oi === 0 ? cellNum("A" + row, 5, serial) : cellBlank("A" + row, 5)) +
             (oi === 0 ? cellStr("B" + row, 3, g.store) : cellBlank("B" + row, 3)) +
-            cellStr("C" + row, entry ? 11 : 3, o.code) +
+            (entry ? cellLink("C" + row, 12, `'DN Expense Photos'!A${entry.headingRow}`, o.code) : cellStr("C" + row, 3, o.code)) +
             cellBlank("D" + row, 3) +
             cellNum("E" + row, 4, Number(o.qty) || 0) +
             (oi === 0 ? cellNum("F" + row, 4, g.qty) : cellBlank("F" + row, 4)) +
@@ -1552,43 +1553,41 @@
         rowsXml += `<row r="${br}">${cellStr("A" + br, i === 0 ? 11 : 3, line)}${cellBlank("B" + br, 3)}</row>`;
       });
       const widths = [12, 36, 26, 3, 15, 15, 16, 12, 12, 17, 16];
-      const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:K${totalRow + 5}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsXml}</sheetData><mergeCells count="${merges.length}">${merges.map(mg => `<mergeCell ref="${mg}"/>`).join("")}</mergeCells>${hyperlinks.length ? `<hyperlinks>${hyperlinks.join("")}</hyperlinks>` : ""}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+      const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:K${totalRow + 5}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsXml}</sheetData><mergeCells count="${merges.length}">${merges.map(mg => `<mergeCell ref="${mg}"/>`).join("")}</mergeCells><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
       const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd-mmm"/><numFmt numFmtId="165" formatCode="_($* #,##0.00_);_($* (#,##0.00);_($* &quot;-&quot;??_);_(@_)"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Times New Roman"/></font><font><b/><sz val="16"/><name val="Times New Roman"/></font><font><b/><sz val="11"/><name val="Times New Roman"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Times New Roman"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
       const zipFiles = [
         { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Default Extension="webp" ContentType="image/webp"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${photoEntries.length ? `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` : ""}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
         { name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
-        { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/>${photoEntries.length ? `<sheet name="DN &amp; Expense Photos" sheetId="2" r:id="rId3"/>` : ""}</sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'Sheet1'!$1:$3</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>` },
+        { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/>${photoEntries.length ? `<sheet name="DN Expense Photos" sheetId="2" r:id="rId3"/>` : ""}</sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'Sheet1'!$1:$3</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>` },
         { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${photoEntries.length ? `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>` : ""}</Relationships>` },
         { name: "xl/worksheets/sheet1.xml", data: sheet },
         { name: "xl/styles.xml", data: styles }
       ];
       if (photoEntries.length) {
         let photoRowsXml = `<row r="1" ht="28" customHeight="1">${cellStr("A1", 1, "DN / Expense Photos")}</row>`;
-        photoRowsXml += `<row r="2" ht="20" customHeight="1">${cellStr("A2", 12, "Back to statement")}</row>`;
-        const photoHyperlinks = [`<hyperlink ref="A2" location="Sheet1!A1" display="Back to statement"/>`];
+        photoRowsXml += `<row r="2" ht="20" customHeight="1">${cellLink("A2", 12, "Sheet1!A1", "Back to statement")}</row>`;
         const drawingAnchors = [];
         const drawingRels = [];
         let imageNo = 0;
         photoEntries.forEach(entry => {
           const o = entry.order, g = entry.group;
-          photoRowsXml += `<row r="${entry.headingRow}" ht="22" customHeight="1">${cellStr("A" + entry.headingRow, 11, `${o.code} | ${g.date} | ${g.store}`)}${cellStr("B" + entry.headingRow, 12, "Back to statement")}</row>`;
-          photoHyperlinks.push(`<hyperlink ref="B${entry.headingRow}" location="Sheet1!C${entry.statementRow}" display="Back to statement"/>`);
+          photoRowsXml += `<row r="${entry.headingRow}" ht="22" customHeight="1">${cellStr("A" + entry.headingRow, 11, `${o.code} | ${g.date} | ${g.store}`)}${cellLink("B" + entry.headingRow, 12, `Sheet1!C${entry.statementRow}`, "Back to statement")}</row>`;
           entry.sections.forEach(section => {
             photoRowsXml += `<row r="${section.labelRow}" ht="21" customHeight="1">${cellStr("A" + section.labelRow, 11, section.label)}</row>`;
             section.photos.forEach(p => {
               imageNo++;
               const rowsNeeded = Math.max(1, Math.ceil(p.displayHeight * 0.75 / 100));
               for (let i = 0; i < rowsNeeded; i++) photoRowsXml += `<row r="${p.anchorRow + i}" ht="100" customHeight="1"/>`;
-              drawingAnchors.push(`<oneCellAnchor><from><col>0</col><colOff>0</colOff><row>${p.anchorRow - 1}</row><rowOff>0</rowOff></from><ext cx="${p.displayWidth * 9525}" cy="${p.displayHeight * 9525}"/><pic><nvPicPr><cNvPr id="${imageNo + 1}" name="Photo ${xmlEscape(o.code)} ${imageNo}"/><cNvPicPr/></nvPicPr><blipFill><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId${imageNo}"/><a:stretch xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fillRect/></a:stretch></blipFill><spPr><a:prstGeom xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" prst="rect"/></spPr></pic><clientData/></oneCellAnchor>`);
+              drawingAnchors.push(`<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${p.anchorRow - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="${p.displayWidth * 9525}" cy="${p.displayHeight * 9525}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${imageNo + 1}" name="Photo ${xmlEscape(o.code)} ${imageNo}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${imageNo}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${p.displayWidth * 9525}" cy="${p.displayHeight * 9525}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`);
               drawingRels.push(`<Relationship Id="rId${imageNo}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${imageNo}.${p.ext}"/>`);
               zipFiles.push({ name: `xl/media/image${imageNo}.${p.ext}`, data: p.bytes });
             });
           });
         });
-        const photoSheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B${photoRow}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="95" customWidth="1"/><col min="2" max="2" width="18" customWidth="1"/></cols><sheetData>${photoRowsXml}</sheetData><hyperlinks>${photoHyperlinks.join("")}</hyperlinks><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/><drawing r:id="rId1"/></worksheet>`;
+        const photoSheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B${photoRow}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="95" customWidth="1"/><col min="2" max="2" width="18" customWidth="1"/></cols><sheetData>${photoRowsXml}</sheetData><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/><drawing r:id="rId1"/></worksheet>`;
         zipFiles.push({ name: "xl/worksheets/sheet2.xml", data: photoSheet });
         zipFiles.push({ name: "xl/worksheets/_rels/sheet2.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>` });
-        zipFiles.push({ name: "xl/drawings/drawing1.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">${drawingAnchors.join("")}</wsDr>` });
+        zipFiles.push({ name: "xl/drawings/drawing1.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${drawingAnchors.join("")}</xdr:wsDr>` });
         zipFiles.push({ name: "xl/drawings/_rels/drawing1.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRels.join("")}</Relationships>` });
       }
       return zipStore(zipFiles);
