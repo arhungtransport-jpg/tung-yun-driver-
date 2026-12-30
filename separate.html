@@ -53,7 +53,7 @@
         <div>
           <h2 style="margin:0;color:var(--brand);">東潤物流 司機版</h2>
           <div class="muted">請輸入帳號名同密碼</div>
-          <div class="muted" style="font-size:.82rem;margin-top:3px;">正式 OneDrive 版 2026-12-30｜雜費實報實銷版</div>
+          <div class="muted" style="font-size:.82rem;margin-top:3px;">正式 OneDrive 版 2026-12-30 23:29 到期修正｜雜費實報實銷版</div>
         </div>
         <span id="loginSyncBadge" class="badge">請登入</span>
       </div>
@@ -488,7 +488,11 @@
       d.setUTCDate(d.getUTCDate() + 60);
       return d.toISOString().slice(0, 10);
     }
-    function odExpiryDateTimeForDate(date) { return odExpiryForDate(date) + "T00:00:00+08:00"; }
+    function odExpiryDateTimeForDate(date) {
+      // Microsoft Graph 只接受 UTC（Z）；香港時間到期日 00:00 = 前一日 16:00 UTC。
+      const [y, m, d] = odExpiryForDate(date).split("-").map(Number);
+      return new Date(Date.UTC(y, m - 1, d) - 8 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    }
     function odSafeFolderPart(v, fallback) {
       const s = String(v || "").trim().replace(/[\\/:*?"<>|#%]/g, "-").replace(/\s+/g, " ").replace(/[. ]+$/g, "");
       return s || fallback;
@@ -2471,36 +2475,48 @@
     }
     async function odEnsureLink(folder, meta, date) {
       const expiresAt = odExpiryForDate(date);
+      const expectedExpiry = odExpiryDateTimeForDate(date);
+      const expiryMatches = value => {
+        const t = Date.parse(value || "");
+        return Number.isFinite(t) && Math.abs(t - Date.parse(expectedExpiry)) < 60000;
+      };
       const permission = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/createLink`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "view", scope: "anonymous", expirationDateTime: odExpiryDateTimeForDate(date) })
+        body: JSON.stringify({ type: "view", scope: "anonymous", expirationDateTime: expectedExpiry })
       });
       const link = permission && permission.link ? permission.link.webUrl : "";
       if (!link) throw new Error("Microsoft 冇回傳分享連結");
       let expiry = permission.expirationDateTime || (permission.link && permission.link.expirationDateTime) || "";
       const permissionId = permission.id || "";
-      if (permissionId && (!expiry || !String(expiry).startsWith(expiresAt))) {
+      const diagnostics = [`createLink到期=${expiry || "冇回傳"}`];
+      if (permissionId && !expiryMatches(expiry)) {
         try {
           const updated = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/permissions/${encodeURIComponent(permissionId)}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ expirationDateTime: odExpiryDateTimeForDate(date) })
+            body: JSON.stringify({ expirationDateTime: expectedExpiry })
           });
           expiry = updated.expirationDateTime || expiry;
-        } catch (e) { /* 下面再讀一次確認 */ }
-        if (!expiry || !String(expiry).startsWith(expiresAt)) {
+          diagnostics.push(`PATCH到期=${expiry || "冇回傳"}`);
+        } catch (e) {
+          diagnostics.push("PATCH失敗=" + (e.message || String(e)));
+        }
+        if (!expiryMatches(expiry)) {
           try {
             const checked = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/permissions/${encodeURIComponent(permissionId)}`);
             expiry = checked.expirationDateTime || expiry;
-          } catch (e) {}
+            diagnostics.push(`GET到期=${expiry || "冇回傳"}`);
+          } catch (e) {
+            diagnostics.push("GET失敗=" + (e.message || String(e)));
+          }
         }
       }
       meta.link = link;
       meta.permissionId = permissionId;
       meta.expiresAt = expiresAt;
-      meta.expiryVerified = Boolean(expiry && String(expiry).startsWith(expiresAt));
-      if (!meta.expiryVerified) throw new Error("連結已建立，但 Microsoft 未確認 60 日到期日；請再撳補上載重試");
+      meta.expiryVerified = expiryMatches(expiry);
+      if (!meta.expiryVerified) throw new Error(`連結已建立，但 Microsoft 未確認 60 日到期日（預期 ${expectedExpiry}；${diagnostics.join("；")}）`);
       return permission;
     }
     async function odRemoveLink(folder, meta) {
