@@ -144,9 +144,14 @@
           <h3 style="margin:0;">對客月結（按客人）</h3>
           <input id="customerMonthPicker" type="month" style="width:auto;padding:7px 10px;font-size:.88rem;" onchange="renderCustomer()" />
         </div>
-        <div class="muted" style="margin-bottom:8px;">客人價 = 基本收費 $220（包10件）+ 超件每件 $10 + 附加費；隧道／泊車／其他雜費唔收客人（分攤版）。呢版只有管理員睇到，司機版唔會顯示。</div>
+        <div class="muted" style="margin-bottom:8px;">對客月結單 Excel／CSV 全英文，格式：Date／Shipment to／DN Number／Number of carton(s)（逐張單數量）＋Total Cartons Charged（合併總箱數）／Delivery fee／Tunnel／Car park（留空唔收）／Additional Charge／Total。同日同舖同司機多張單箱數合併，司機運費同客人 Delivery fee 各計一次（客人 $220 包10箱，超件每箱 $10）。撳 DN Number 可睇 DN／雜費相。只有管理員睇到。</div>
         <div id="customerSummary" class="muted" style="margin-bottom:8px;"></div>
         <div id="customerList"></div>
+        <div class="row" style="margin-top:10px;">
+          <div><label>Bank（月結單用，只存呢部裝置）</label><input id="bankName" onchange="saveBankInfo()" /></div>
+          <div><label>Account</label><input id="bankAccount" onchange="saveBankInfo()" /></div>
+          <div><label>Name</label><input id="bankAccountName" onchange="saveBankInfo()" /></div>
+        </div>
         <button class="sec" onclick="exportCustomerCsv()">匯出對客月結 CSV</button>
       </div>
 
@@ -242,7 +247,7 @@
   <div id="photoModal" class="modal-backdrop hidden" onclick="closePhotoModal()">
     <div class="modal-card" onclick="event.stopPropagation()">
       <div class="topbar" style="margin-bottom:8px;">
-        <h3 style="margin:0;">簽收相片</h3>
+        <h3 style="margin:0;">相片</h3>
         <button class="err sm" style="padding:10px 18px;font-size:1rem;" onclick="event.stopPropagation();closePhotoModal()">✕ 關閉</button>
       </div>
       <img id="photoFull" style="width:100%;border-radius:12px;display:block;" />
@@ -268,9 +273,12 @@
         <div><label>其他雜費 ($)</label><input id="sOther" type="number" min="0" value="0" /></div>
         <div><label>附加費 ($，管理員填)</label><input id="sSurcharge" type="number" min="0" value="0" /></div>
       </div>
-      <label>簽收／單據相片（自動壓縮）</label>
-      <input id="signPhotoInput" type="file" accept="image/*" multiple onchange="handleSignPhotos(event)" />
-      <div id="signPhotoPreview" class="photo-grid"></div>
+      <label>DN 相（簽收單，最多 4 張，自動壓縮）</label>
+      <input id="signDnPhotoInput" type="file" accept="image/*" multiple onchange="handleSignPhotos(event, 'dn')" />
+      <div id="signDnPhotoPreview" class="photo-grid"></div>
+      <label>雜費相（隧道／泊車／其他單據，最多 4 張，自動壓縮）</label>
+      <input id="signExpensePhotoInput" type="file" accept="image/*" multiple onchange="handleSignPhotos(event, 'expense')" />
+      <div id="signExpensePhotoPreview" class="photo-grid"></div>
       <div class="row" style="margin-top:12px;">
         <button class="ok" onclick="submitSign()">確認簽收並同步</button>
         <button class="sec" onclick="closeSignModal()">取消</button>
@@ -325,6 +333,7 @@
     const DB_URL = "https://tung-yun-logistics-default-rtdb.asia-southeast1.firebasedatabase.app";
     const LOCAL_KEY = "tung_yun_logistics_prod_data";
     const SESSION_KEY = "tung_yun_logistics_session";
+    const EXPENSE_MODE = "allocated"; // allocated=雜費分攤；actual=雜費實報實銷
     // 預設帳號只係雲端無資料時嘅後備名單，密碼喺 Firebase Authentication，唔存喺呢度
     const DEFAULT_USERS = [
       { id: "admin", name: "管理員", role: "admin" },
@@ -336,7 +345,8 @@
     let currentUser = null;
     let currentMode = "today";
     let signingOrderId = null;
-    let draftPhotos = [];
+    let draftDnPhotos = [];
+    let draftExpensePhotos = [];
     let pendingSync = false;      // 有本機改動未成功上傳
     let loginFails = {}; // 每帳號獨立計
     let loginLockedUntil = {};
@@ -359,6 +369,14 @@
     }
     function isAdminUser() { return Boolean(currentUser && currentUser.role === "admin"); }
     function canSign(o) { return Boolean(currentUser && o && (isAdminUser() || o.driverId === currentUser.id)); }
+    function orderDnPhotos(o) {
+      const photos = o && Array.isArray(o.dnPhotos) ? o.dnPhotos : (o && Array.isArray(o.photos) ? o.photos : []);
+      return photos.map(safePhotoSrc).filter(Boolean);
+    }
+    function orderExpensePhotos(o) {
+      return (o && Array.isArray(o.expensePhotos) ? o.expensePhotos : []).map(safePhotoSrc).filter(Boolean);
+    }
+    function orderPhotoCount(o) { return orderDnPhotos(o).length + orderExpensePhotos(o).length; }
     function hkDateKey() {
       return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Hong_Kong" });
     }
@@ -367,6 +385,50 @@
       const n = Math.max(1, Number(qty) || 1);
       return n <= 10 ? 200 : 200 + (n - 10) * 10;
     }
+
+    function calcCustomerRate(qty) {
+      const n = Math.max(1, Number(qty) || 1);
+      return n <= 10 ? 220 : 220 + (n - 10) * 10;
+    }
+    function normKeyPart(v) { return String(v || "").trim().replace(/\s+/g, " ").toLowerCase(); }
+    // 同日、同舖、同司機、同客人嘅多張單視為一轉：箱數相加，司機運費同客人 Delivery fee 各計一次。
+    // 唔同司機即係唔同轉、唔同客人要分開出月結，所以唔合併；冇日期／冇分店嘅單逐張計，唔亂合併。
+    function orderGroupKey(o) {
+      if (!o.date || !normKeyPart(o.store)) return "single|" + o.id;
+      return [o.date, normKeyPart(o.store), o.driverId || "", normKeyPart(o.customer)].join("|");
+    }
+    function groupedOrders(orders) {
+      const map = new Map();
+      (orders || []).forEach(o => {
+        const key = orderGroupKey(o);
+        if (!map.has(key)) map.set(key, { key, date: o.date || "", store: o.store || "", customer: String(o.customer || "").trim(), driverId: o.driverId || "", orders: [] });
+        map.get(key).orders.push(o);
+      });
+      return [...map.values()].map(g => {
+        g.orders.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.code || "").localeCompare(String(b.code || "")) || String(a.id).localeCompare(String(b.id)));
+        g.count = g.orders.length;
+        g.signed = g.orders.filter(o => o.status === "signed").length;
+        g.qty = g.orders.reduce((s, o) => s + (Number(o.qty) || 0), 0);
+        g.driverFee = calcRate(g.qty);
+        g.base = 220;
+        g.over = Math.max(0, g.qty - 10) * 10;
+        g.customerFee = calcCustomerRate(g.qty);
+        g.surcharge = g.orders.reduce((s, o) => s + (Number(o.surcharge) || 0), 0);
+        g.misc = g.orders.reduce((s, o) => { const ex = o.expenses || {}; return s + (Number(ex.tunnel) || 0) + (Number(ex.parking) || 0) + (Number(ex.other) || 0); }, 0);
+        g.total = g.customerFee + g.surcharge; // Tunnel／Car park 留空，雜費唔收客人
+        g.primaryId = g.orders[0].id;
+        return g;
+      }).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.store).localeCompare(String(b.store), "zh-Hant") || String(a.customer).localeCompare(String(b.customer), "zh-Hant"));
+    }
+    function orderFeeInfoMap(orders) {
+      const map = new Map();
+      groupedOrders(orders || state.orders).forEach(g => g.orders.forEach(o => {
+        const isPrimary = o.id === g.primaryId;
+        map.set(o.id, { group: g, isPrimary, driverFee: isPrimary ? g.driverFee : 0 });
+      }));
+      return map;
+    }
+    function allocatedDriverFee(o, feeMap) { const info = feeMap && feeMap.get(o.id); return info ? info.driverFee : (Number(o.amount) || 0); }
 
     function previewCalc() {
       const qty = Math.max(1, Number(document.getElementById("oQty")?.value) || 1);
@@ -849,7 +911,7 @@
       state.orders.unshift({
         id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
         code, date, store, customer, driverId, qty, amount, expenses, surcharge: Math.max(0, Number(document.getElementById("oSurcharge").value) || 0),
-        photos: [],
+        photos: [], dnPhotos: [], expensePhotos: [],
         status: "pending",
         signedBy: "",
         signedAt: "",
@@ -860,7 +922,7 @@
       document.getElementById("oStore").value = "";
       pushCloud();
       switchMode("today");
-      logMsg(`已建立訂單 ${code}（運費 $${amount}）`);
+      const newGrp = groupedOrders(state.orders).find(g => g.orders.some(x => x.code === code)); logMsg(`已建立訂單 ${code}（${newGrp && newGrp.count > 1 ? "同日同舖共" + newGrp.qty + "件，運費合併計一次 $" + newGrp.driverFee : "運費 $" + amount}）`);
     }
 
 
@@ -931,17 +993,19 @@
       if (!o) return;
       if (!canSign(o)) { alert("你只可以簽收派畀自己嘅單"); return; }
       signingOrderId = orderId;
-      draftPhotos = Array.isArray(o.photos) ? o.photos.map(safePhotoSrc).filter(Boolean) : [];
+      draftDnPhotos = orderDnPhotos(o).slice();
+      draftExpensePhotos = orderExpensePhotos(o).slice();
       const ex = o.expenses || {};
 
       document.getElementById("signTitle").textContent = `簽收：${o.code}`;
-      document.getElementById("signMeta").textContent = `${o.store} ｜ ${o.date} ｜ ${o.qty}件 ｜ 運費 $${o.amount}${o.surcharge?` ｜ 附加費 $${o.surcharge}`:""}`;
+      const feeInfo = orderFeeInfoMap().get(o.id); const grp = feeInfo ? feeInfo.group : null; document.getElementById("signMeta").textContent = `${o.store} ｜ ${o.date} ｜ ${o.qty}件 ｜ 運費 $${grp && grp.count > 1 ? (feeInfo.isPrimary ? grp.driverFee + "（同日同舖" + grp.count + "單共" + grp.qty + "件合併計一次）" : "0（已合併計入同日同舖另一張單）") : (grp ? grp.driverFee : o.amount)}${o.surcharge?` ｜ 附加費 $${o.surcharge}`:""}`;
       document.getElementById("signBy").value = o.signedBy || "";
       document.getElementById("sTunnel").value = ex.tunnel || 0;
       document.getElementById("sParking").value = ex.parking || 0;
       document.getElementById("sOther").value = ex.other || 0;
       const sSur=document.getElementById("sSurcharge"); sSur.value=o.surcharge||0; sSur.disabled=currentUser.role!=="admin";
-      document.getElementById("signPhotoInput").value = "";
+      document.getElementById("signDnPhotoInput").value = "";
+      document.getElementById("signExpensePhotoInput").value = "";
       renderDraftPhotos();
       document.getElementById("signModal").classList.remove("hidden");
     }
@@ -962,7 +1026,8 @@
     function closePhotoModal(){ document.getElementById("photoModal").classList.add("hidden"); document.getElementById("photoFull").src=""; }
     function closeSignModal() {
       signingOrderId = null;
-      draftPhotos = [];
+      draftDnPhotos = [];
+      draftExpensePhotos = [];
       document.getElementById("signModal").classList.add("hidden");
     }
 
@@ -988,40 +1053,50 @@
       });
     }
 
-    async function handleSignPhotos(ev) {
+    async function handleSignPhotos(ev, type = "dn") {
+      const isExpense = type === "expense";
+      const target = isExpense ? draftExpensePhotos : draftDnPhotos;
+      const label = isExpense ? "雜費相" : "DN 相";
       const files = Array.from(ev.target.files || []);
       let skipped = 0;
       for (const f of files) {
-        if (draftPhotos.length >= 4) { skipped++; continue; }
+        if (target.length >= 4) { skipped++; continue; }
         if (!/^image\//.test(f.type) || f.size > 15 * 1024 * 1024) { skipped++; continue; }
         try {
           const dataUrl = await compressImageFile(f);
           // 單張壓縮後上限約 350KB，避免 base64 塞爆 RTDB / localStorage
           if (dataUrl.length > 350 * 1024) { skipped++; continue; }
-          draftPhotos.push(dataUrl);
+          target.push(dataUrl);
         } catch (e) {
           skipped++;
           logMsg("相片壓縮失敗");
         }
       }
-      if (skipped) alert(`有 ${skipped} 張相未加入（每單最多 4 張，或檔案太大／格式唔啱）`);
+      if (skipped) alert(`有 ${skipped} 張相未加入（${label}每單最多 4 張，或檔案太大／格式唔啱）`);
+      ev.target.value = "";
       renderDraftPhotos();
     }
 
-    function removeDraftPhoto(idx) {
-      draftPhotos.splice(idx, 1);
+    function removeDraftPhoto(type, idx) {
+      if (typeof type === "number") { idx = type; type = "dn"; }
+      const target = type === "expense" ? draftExpensePhotos : draftDnPhotos;
+      target.splice(idx, 1);
       renderDraftPhotos();
     }
 
-    function renderDraftPhotos() {
-      const box = document.getElementById("signPhotoPreview");
+    function renderDraftPhotoList(boxId, photos, type) {
+      const box = document.getElementById(boxId);
       if (!box) return;
-      box.innerHTML = draftPhotos.map((src, i) => `
+      box.innerHTML = photos.map((src, i) => `
         <div class="photo-item">
           <img class="thumb" src="${escapeAttr(safePhotoSrc(src))}" onclick="openPhotoModal(this.src)" />
-          <button type="button" class="photo-del" onclick="removeDraftPhoto(${i})">×</button>
+          <button type="button" class="photo-del" onclick="removeDraftPhoto('${type}', ${i})">×</button>
         </div>
       `).join("");
+    }
+    function renderDraftPhotos() {
+      renderDraftPhotoList("signDnPhotoPreview", draftDnPhotos, "dn");
+      renderDraftPhotoList("signExpensePhotoPreview", draftExpensePhotos, "expense");
     }
 
     async function submitSign() {
@@ -1035,7 +1110,9 @@
         other: Math.max(0, Number(document.getElementById("sOther").value) || 0)
       };
       if (currentUser.role==="admin") o.surcharge=Math.max(0, Number(document.getElementById("sSurcharge").value) || 0);
-      o.photos = draftPhotos.slice();
+      o.dnPhotos = draftDnPhotos.slice();
+      o.expensePhotos = draftExpensePhotos.slice();
+      o.photos = draftDnPhotos.slice(); // 保留舊欄位，舊版仍可顯示 DN 相
       o.signedBy = signedBy;
       o.signedAt = new Date().toISOString();
       o.status = "signed";
@@ -1085,7 +1162,7 @@
         const label=STORES[i][0]; const code=label.split(" ")[0];
         if(state.orders.some(o=>o.code===code&&o.date===date)){ dup++; return; }
         const sel=storeSelection[i];
-        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,customer,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
+        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,customer,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],dnPhotos:[],expensePhotos:[],status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
         added++;
       });
       storeSelection={}; pushCloud(); renderStores();
@@ -1114,7 +1191,7 @@
           code, date: importDate, store: store || "未填分店", customer: customerName || "",
           driverId: drv.id, qty: q, amount: calcRate(q),
           expenses: { tunnel: 0, parking: 0, other: 0 },
-          photos: [], status: "pending", signedBy: "", signedAt: "",
+          photos: [], dnPhotos: [], expensePhotos: [], status: "pending", signedBy: "", signedAt: "",
           createdAt: new Date().toISOString()
         });
         added++;
@@ -1133,12 +1210,13 @@
       const ym=document.getElementById("monthPicker")?.value||hkDateKey().slice(0,7);
       const isAdmin=currentUser.role==="admin";
       const visible=isAdmin?state.orders:state.orders.filter(o=>o.driverId===currentUser.id);
+      const feeMap=orderFeeInfoMap();
       const byDay={};
       visible.filter(o=>(o.date||"").startsWith(ym)).forEach(o=>{
         const ex=o.expenses||{}; const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
         if(!byDay[o.date]) byDay[o.date]={date:o.date,count:0,signed:0,amount:0,exp:0,surcharge:0};
         byDay[o.date].count++; if(o.status==="signed")byDay[o.date].signed++;
-        byDay[o.date].amount+=Number(o.amount)||0; byDay[o.date].exp+=exp; byDay[o.date].surcharge+=Number(o.surcharge)||0;
+        byDay[o.date].amount+=allocatedDriverFee(o,feeMap); byDay[o.date].exp+=exp; byDay[o.date].surcharge+=Number(o.surcharge)||0;
       });
       return {ym,rows:Object.values(byDay).sort((a,b)=>a.date.localeCompare(b.date))};
     }
@@ -1146,28 +1224,29 @@
     function renderMonth(){
       if(!currentUser) return;
       const {ym,rows}=monthRows();
-      const tot=rows.reduce((t,r)=>({count:t.count+r.count,signed:t.signed+r.signed,amount:t.amount+r.amount,exp:t.exp+r.exp}),{count:0,signed:0,amount:0,exp:0});
-      document.getElementById("monthSummary").textContent=`${ym} 全月：${tot.count} 單（已簽收 ${tot.signed}）｜ 運費 $${tot.amount.toFixed(2)} ｜ 雜費 $${tot.exp.toFixed(2)} ｜ 合計 $${(tot.amount+tot.exp).toFixed(2)}`;
+      const tot=rows.reduce((t,r)=>({count:t.count+r.count,signed:t.signed+r.signed,amount:t.amount+r.amount,exp:t.exp+r.exp,surcharge:t.surcharge+(r.surcharge||0)}),{count:0,signed:0,amount:0,exp:0,surcharge:0});
+      document.getElementById("monthSummary").textContent=`${ym} 全月：${tot.count} 單（已簽收 ${tot.signed}）｜ 運費 $${tot.amount.toFixed(2)} ｜ 雜費 $${tot.exp.toFixed(2)} ｜ 附加費 $${tot.surcharge.toFixed(2)} ｜ 合計 $${(tot.amount+tot.exp+tot.surcharge).toFixed(2)}`;
       // 司機分攤：全月總雜費 ÷ 全月總單數 = 每單分攤；應得 = 自己運費 + 自己雜費 - 分攤雜費
-      const ymOrders=state.orders.filter(o=>(o.date||"").startsWith(ym)); // 分攤要用全體司機總數計，司機版都一樣
+      const ymOrders=state.orders.filter(o=>(o.date||"").startsWith(ym)); const feeMap=orderFeeInfoMap(); // 分攤要用全體司機總數計，司機版都一樣
       const allCount=ymOrders.length;
       const allExp=ymOrders.reduce((sum,o)=>{const ex=o.expenses||{};return sum+(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);},0);
       const perOrder=allCount?allExp/allCount:0;
       const byDriver={};
+      state.users.filter(u=>u.role==="driver").forEach(u=>{byDriver[u.id]={driverId:u.id,count:0,amount:0,exp:0,surcharge:0};});
       ymOrders.forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
         if(!byDriver[o.driverId])byDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0,surcharge:0};
-        byDriver[o.driverId].count++;byDriver[o.driverId].amount+=Number(o.amount)||0;byDriver[o.driverId].exp+=exp;byDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
-      const drvRows=Object.values(byDriver).filter(r=>currentUser.role==="admin"||r.driverId===currentUser.id).sort((a,b)=>b.count-a.count);
+        byDriver[o.driverId].count++;byDriver[o.driverId].amount+=allocatedDriverFee(o,feeMap);byDriver[o.driverId].exp+=exp;byDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
+      const drvRows=Object.values(byDriver).filter(r=>currentUser.role==="admin"||r.driverId===currentUser.id).sort((a,b)=>(b.count-a.count)||String(state.users.find(u=>u.id===a.driverId)?.name||a.driverId).localeCompare(String(state.users.find(u=>u.id===b.driverId)?.name||b.driverId),"zh-Hant"));
       document.getElementById("monthDriverList").innerHTML=drvRows.length?
         `<div class="muted" style="margin-bottom:6px;">全體司機全月 ${allCount} 單，總雜費 $${allExp.toFixed(2)}，每單分攤 $${perOrder.toFixed(2)}</div>`+
         drvRows.map(r=>{const drv=state.users.find(u=>u.id===r.driverId);const share=r.count*perOrder;const diff=r.exp-share;const net=r.amount+r.exp+(r.surcharge||0)-share;
-          return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(drv?drv.name:r.driverId)}</strong><span class="badge ok">應得 $${net.toFixed(2)}</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount} ｜ 自己雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 分攤雜費 $${share.toFixed(2)} ｜ 多除少補 ${diff>=0?"補回":"扣回"} $${Math.abs(diff).toFixed(2)}</div></div>`;}).join("")
+          return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(drv?drv.name:r.driverId)}</strong><span class="badge ok">應得 $${net.toFixed(2)}</span><button class="sec sm" onclick="exportDriverStatement('${escapeAttr(r.driverId)}')">匯出月結單 Excel</button></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount} ｜ 自己雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 分攤雜費 $${share.toFixed(2)} ｜ 多除少補 ${diff>=0?"補回":"扣回"} $${Math.abs(diff).toFixed(2)}</div></div>`;}).join("")
         :'<div class="muted">呢個月暫無派單</div>';
       document.getElementById("monthList").innerHTML=rows.length?rows.map(r=>{
         const dayByDriver={};
         ymOrders.filter(o=>o.date===r.date).forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
           if(!dayByDriver[o.driverId])dayByDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0,surcharge:0};
-          dayByDriver[o.driverId].count++;dayByDriver[o.driverId].amount+=Number(o.amount)||0;dayByDriver[o.driverId].exp+=exp;dayByDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
+          dayByDriver[o.driverId].count++;dayByDriver[o.driverId].amount+=allocatedDriverFee(o,feeMap);dayByDriver[o.driverId].exp+=exp;dayByDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
         const dayRows=Object.values(dayByDriver).filter(x=>currentUser.role==="admin"||x.driverId===currentUser.id);
         const detail=dayRows.map(x=>{const drv=state.users.find(u=>u.id===x.driverId);const share=x.count*perOrder;const net=x.amount+x.exp+(x.surcharge||0)-share;
           return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);"><strong style="color:var(--ink);">${escapeHtml(drv?drv.name:x.driverId)}</strong>：${x.count} 單 ｜ 運費 $${x.amount.toFixed(2)} ｜ 自己雜費 $${x.exp.toFixed(2)} ｜ 附加費 $${(x.surcharge||0).toFixed(2)} ｜ 分攤 $${share.toFixed(2)} ｜ 應得 $${net.toFixed(2)}</div>`;}).join("");
@@ -1175,20 +1254,32 @@
       }).join(""):'<div class="muted">呢個月暫無派單</div>';
     }
 
-    // ===== 對客月結（按客人，管理員專用）=====
-    // 客人價 = 基本收費 $220（包10件）+ 超件每件 $10 + 附加費；雜費唔收客人（分攤版）
-    const CUSTOMER_BILLING_MODE = "alloc";
-    const CUSTOMER_INCLUDE_MISC = false;
+    // ===== 對客月結（按客人，管理員專用；兩版同一格式、同一計法）=====
+    // 格式跟 Tung Shing Monthly Statement：Date / Shipment to / DN Number / 兩欄 Number of carton(s)
+    // 第一欄逐張單數量、第二欄同日同舖合併總箱數；Delivery fee 按總箱數計一次（$220 包10件，超件每件$10）；
+    // Tunnel / Car park 保留但留空、唔收客人；附加費另欄；Total = Delivery fee + 附加費。
     let customerViewCache = { ym: "", rows: [] };
-    function customerCharge(o) {
-      const qty = Math.max(1, Number(o.qty) || 1);
-      const base = 220;
-      const over = Math.max(0, qty - 10) * 10;
-      const surcharge = Number(o.surcharge) || 0;
-      const ex = o.expenses || {};
-      const misc = (Number(ex.tunnel) || 0) + (Number(ex.parking) || 0) + (Number(ex.other) || 0);
-      const total = base + over + surcharge + (CUSTOMER_INCLUDE_MISC ? misc : 0);
-      return { base, over, surcharge, misc, total };
+    const BANK_INFO_KEY = "tungyun_bank_info_v1";
+    function loadBankInfo() {
+      try { const v = JSON.parse(localStorage.getItem(BANK_INFO_KEY) || "{}"); return { bank: v.bank || "", account: v.account || "", name: v.name || "" }; }
+      catch (e) { return { bank: "", account: "", name: "" }; }
+    }
+    function fillBankInfo() {
+      const ids = ["bankName", "bankAccount", "bankAccountName"];
+      if (ids.includes(document.activeElement && document.activeElement.id)) return;
+      const info = loadBankInfo();
+      const b = document.getElementById("bankName"), a = document.getElementById("bankAccount"), n = document.getElementById("bankAccountName");
+      if (b) b.value = info.bank; if (a) a.value = info.account; if (n) n.value = info.name;
+    }
+    function saveBankInfo() {
+      if (!currentUser || currentUser.role !== "admin") return;
+      const info = {
+        bank: document.getElementById("bankName")?.value.trim() || "",
+        account: document.getElementById("bankAccount")?.value.trim() || "",
+        name: document.getElementById("bankAccountName")?.value.trim() || ""
+      };
+      try { localStorage.setItem(BANK_INFO_KEY, JSON.stringify(info)); logMsg("銀行資料已存喺呢部裝置（唔會上雲端）"); }
+      catch (e) { alert("銀行資料儲存失敗"); }
     }
     function clearCustomerView() {
       customerViewCache = { ym: "", rows: [] };
@@ -1196,6 +1287,7 @@
       const l = document.getElementById("customerList");
       if (s) s.textContent = "";
       if (l) l.innerHTML = "";
+      ["bankName", "bankAccount", "bankAccountName"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
     }
     function fillCustomers() {
       const list = document.getElementById("customerNameList");
@@ -1211,23 +1303,25 @@
       if (!dest) { alert("呢張單未填地址／分店，導航唔到"); return; }
       window.open("https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(dest), "_blank", "noopener");
     }
+    function customerDisplayName(name) { return name === "未填客人" ? "Customer not specified" : (name === "東成" ? "Tung Shing" : name); }
     function customerRows() {
       const ym = document.getElementById("customerMonthPicker")?.value || hkDateKey().slice(0, 7);
       const byCustomer = {};
-      state.orders.filter(o => (o.date || "").startsWith(ym)).forEach(o => {
-        const customer = String(o.customer || "").trim() || "未填客人";
-        if (!byCustomer[customer]) byCustomer[customer] = { customer, count: 0, signed: 0, qty: 0, base: 0, over: 0, surcharge: 0, misc: 0, total: 0, signedTotal: 0, orders: [] };
+      groupedOrders(state.orders.filter(o => (o.date || "").startsWith(ym))).forEach(g => {
+        const customer = g.customer || "未填客人";
+        if (!byCustomer[customer]) byCustomer[customer] = { customer, count: 0, groupCount: 0, signed: 0, qty: 0, base: 0, over: 0, deliveryFee: 0, surcharge: 0, misc: 0, total: 0, signedTotal: 0, groups: [], orders: [] };
         const r = byCustomer[customer];
-        const c = customerCharge(o);
-        r.count++; r.qty += Number(o.qty) || 0;
-        r.base += c.base; r.over += c.over; r.surcharge += c.surcharge; r.misc += c.misc; r.total += c.total;
-        if (o.status === "signed") { r.signed++; r.signedTotal += c.total; }
-        r.orders.push(o);
+        r.count += g.count; r.groupCount++; r.signed += g.signed; r.qty += g.qty;
+        r.base += g.base; r.over += g.over; r.deliveryFee += g.customerFee;
+        r.surcharge += g.surcharge; r.misc += g.misc; r.total += g.total;
+        if (g.signed === g.count) r.signedTotal += g.total;
+        r.groups.push(g); r.orders.push(...g.orders);
       });
       const payments = (state.customerPayments && typeof state.customerPayments === "object") ? state.customerPayments : {};
       const rows = Object.values(byCustomer).map(r => {
-        r.orders.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.code).localeCompare(String(b.code)));
-        const pay = payments[CUSTOMER_BILLING_MODE + "|" + ym + "|" + r.customer];
+        r.groups.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.store).localeCompare(String(b.store), "zh-Hant"));
+        // 新版兩版共用收款標記；舊版分開存嘅標記照讀，唔會唔見咗
+        const pay = payments["statement|" + ym + "|" + r.customer] || payments["alloc|" + ym + "|" + r.customer] || payments["actual|" + ym + "|" + r.customer];
         r.paid = Boolean(pay && pay.paid);
         r.paidAt = r.paid ? (pay.paidAt || "") : "";
         r.received = r.paid ? (Number(pay.amount) || 0) : 0;
@@ -1243,6 +1337,7 @@
     }
     function renderCustomer() {
       if (!currentUser || currentUser.role !== "admin") { clearCustomerView(); return; }
+      fillBankInfo();
       const { ym, rows } = customerRows();
       customerViewCache = { ym, rows };
       const tot = rows.reduce((t, r) => ({
@@ -1251,7 +1346,7 @@
         unpaid: t.unpaid + (r.outstanding > 0 ? 1 : 0)
       }), { count: 0, signed: 0, total: 0, received: 0, outstanding: 0, unpaid: 0 });
       document.getElementById("customerSummary").innerHTML =
-        `<strong style="color:var(--ink);">${escapeHtml(ym)} 應收總額 $${tot.total.toFixed(2)}</strong>（${rows.length} 位客人，${tot.count} 單，已簽收 ${tot.signed}）<br>` +
+        `<strong style="color:var(--ink);">${escapeHtml(ym)} 應收總額 $${tot.total.toFixed(2)}</strong>（${rows.length} 位客人，${tot.count} 張單，已簽收 ${tot.signed}）<br>` +
         `已收 $${tot.received.toFixed(2)} ｜ <strong style="color:var(--ink);">未收 $${tot.outstanding.toFixed(2)}</strong>${tot.unpaid ? `（${tot.unpaid} 位客人未收清）` : ""}`;
       document.getElementById("customerList").innerHTML = rows.length ? rows.map((r, idx) => {
         const badge = !r.paid
@@ -1261,14 +1356,17 @@
               : (r.outstanding > 0
                   ? `<span class="badge">已收 $${r.received.toFixed(2)}，尚欠 $${r.outstanding.toFixed(2)}</span>`
                   : `<span class="badge ok">已收 $${r.received.toFixed(2)}，多收 $${Math.abs(r.outstanding).toFixed(2)}</span>`));
-        const detail = r.orders.map(o => {
-          const drv = state.users.find(u => u.id === o.driverId);
-          const c = customerCharge(o);
-          return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);">${escapeHtml(o.date)} ｜ ${escapeHtml(o.code)} ｜ ${escapeHtml(o.store)} ｜ ${escapeHtml(o.qty)}件 ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)}<br>基本收費 $${c.base.toFixed(2)} + 超件 $${c.over.toFixed(2)} + 附加費 $${c.surcharge.toFixed(2)}${CUSTOMER_INCLUDE_MISC ? ` + 雜費 $${c.misc.toFixed(2)}` : (c.misc ? `（雜費 $${c.misc.toFixed(2)} 唔收客人）` : "")} = <strong style="color:var(--ink);">$${c.total.toFixed(2)}</strong> ｜ ${o.status === "signed" ? "已簽收" : "未簽收"}</div>`;
+        const detail = r.groups.map(g => {
+          const drv = state.users.find(u => u.id === g.driverId);
+          const codes = g.orders.map(o => orderPhotoCount(o)
+            ? `<a href="#" style="color:#0563c1;text-decoration:underline;" onclick="openOrderPhoto('${escapeAttr(o.id)}');return false;">${escapeHtml(o.code)}</a>`
+            : escapeHtml(o.code)).join(", ");
+          const qtys = g.orders.map(o => Number(o.qty) || 0).join("+");
+          return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);">${escapeHtml(g.date)} ｜ ${escapeHtml(g.store)} ｜ DN：${codes} ｜ 司機：${escapeHtml(drv ? drv.name : g.driverId)}<br>箱數 ${escapeHtml(qtys)}${g.count > 1 ? `（合併 ${g.qty} 箱，計一次）` : ""} ｜ Delivery fee $${g.customerFee.toFixed(2)} + 附加費 $${g.surcharge.toFixed(2)} = <strong style="color:var(--ink);">$${g.total.toFixed(2)}</strong> ｜ 已簽收 ${g.signed}/${g.count}</div>`;
         }).join("");
         return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.customer)}</strong>${badge}</div>` +
-          `<div class="muted" style="margin-top:4px;">${r.count} 單（已簽收 ${r.signed}）｜ ${r.qty} 件 ｜ 基本收費 $${r.base.toFixed(2)}（$220 × ${r.count}）+ 超件 $${r.over.toFixed(2)} + 附加費 $${r.surcharge.toFixed(2)}${CUSTOMER_INCLUDE_MISC ? ` + 雜費 $${r.misc.toFixed(2)}` : (r.misc ? ` ｜ 雜費 $${r.misc.toFixed(2)}（唔收客人）` : "")} = <strong style="color:var(--ink);">應收 $${r.total.toFixed(2)}</strong>${r.signed < r.count ? ` ｜ 未簽收金額 $${(r.total - r.signedTotal).toFixed(2)}` : ""}</div>` +
-          `<div style="margin-top:8px;"><button class="${r.paid ? "sec" : "ok"} sm" onclick="toggleCustomerPaid(${idx})">${r.paid ? "取消已收" : "標記已收"}</button> <button class="sec sm" onclick="toggleCustomerDetail(this)">展開明細 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div></div>`;
+          `<div class="muted" style="margin-top:4px;">${r.count} 張單（${r.groupCount} 轉，已簽收 ${r.signed}）｜ ${r.qty} 箱 ｜ Delivery fee $${r.deliveryFee.toFixed(2)}（基本 $${r.base.toFixed(2)}＝$220 × ${r.groupCount} 轉＋超件 $${r.over.toFixed(2)}）+ 附加費 $${r.surcharge.toFixed(2)} = <strong style="color:var(--ink);">應收 $${r.total.toFixed(2)}</strong>${r.signed < r.count ? ` ｜ 未簽收金額 $${(r.total - r.signedTotal).toFixed(2)}` : ""}</div>` +
+          `<div style="margin-top:8px;"><button class="${r.paid ? "sec" : "ok"} sm" onclick="toggleCustomerPaid(${idx})">${r.paid ? "取消已收" : "標記已收"}</button> <button class="sec sm" onclick="exportCustomerStatement(${idx})">匯出月結單 Excel</button> <button class="sec sm" onclick="toggleCustomerDetail(this)">展開明細 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div></div>`;
       }).join("") : '<div class="muted">呢個月暫無派單</div>';
     }
     function toggleCustomerPaid(idx) {
@@ -1276,13 +1374,15 @@
       const r = customerViewCache.rows[idx];
       if (!r) return;
       if (!state.customerPayments || typeof state.customerPayments !== "object") state.customerPayments = {};
-      const key = CUSTOMER_BILLING_MODE + "|" + customerViewCache.ym + "|" + r.customer;
+      const ym = customerViewCache.ym;
       if (r.paid) {
-        delete state.customerPayments[key];
-        logMsg(`對客月結：${r.customer} ${customerViewCache.ym} 已取消已收標記`);
+        delete state.customerPayments["statement|" + ym + "|" + r.customer];
+        delete state.customerPayments["alloc|" + ym + "|" + r.customer];
+        delete state.customerPayments["actual|" + ym + "|" + r.customer];
+        logMsg(`對客月結：${r.customer} ${ym} 已取消已收標記`);
       } else {
-        state.customerPayments[key] = { paid: true, paidAt: hkDateKey(), amount: r.total };
-        logMsg(`對客月結：${r.customer} ${customerViewCache.ym} 標記已收 $${r.total.toFixed(2)}`);
+        state.customerPayments["statement|" + ym + "|" + r.customer] = { paid: true, paidAt: hkDateKey(), amount: r.total };
+        logMsg(`對客月結：${r.customer} ${ym} 標記已收 $${r.total.toFixed(2)}`);
       }
       pushCloud();
       renderCustomer();
@@ -1290,35 +1390,378 @@
     function exportCustomerCsv() {
       if (!currentUser || currentUser.role !== "admin") return;
       const { ym, rows } = customerRows();
+      const displayCustomer = customerDisplayName;
       const lines = [];
-      lines.push(["對客月結（按客人）", ym].map(csvCell).join(","));
-      lines.push(["客人價公式", "基本收費$220（包10件）+ 超件每件$10 + 附加費" + (CUSTOMER_INCLUDE_MISC ? " + 雜費（實報實銷版）" : "（雜費唔收客人，分攤版）")].map(csvCell).join(","));
+      lines.push(["Customer Monthly Statement (by customer)", ym].map(csvCell).join(","));
+      lines.push(["Pricing", "Orders for the same date, store, driver and customer are combined. Delivery fee is $220 for the first 10 cartons plus $10 per additional carton, charged once. Tunnel and Car park are left blank and are not charged to the customer. Total = Delivery fee + Additional Charge."].map(csvCell).join(","));
       lines.push("");
-      lines.push(["客人", "派送單數", "已簽收", "件數", "基本收費小計", "超件小計", "附加費", CUSTOMER_INCLUDE_MISC ? "雜費" : "雜費（唔收客人）", "應收總額", "已收金額", "未收金額", "收款狀態", "收款日期"].map(csvCell).join(","));
+      lines.push(["Customer", "Delivery orders", "Trips", "Signed", "Cartons", "Delivery fee", "Additional Charge", "Amount receivable", "Amount received", "Outstanding amount", "Payment status", "Payment date"].map(csvCell).join(","));
       rows.forEach(r => lines.push([
-        r.customer, r.count, r.signed, r.qty, r.base.toFixed(2), r.over.toFixed(2), r.surcharge.toFixed(2), r.misc.toFixed(2),
+        displayCustomer(r.customer), r.count, r.groupCount, r.signed, r.qty, r.deliveryFee.toFixed(2), r.surcharge.toFixed(2),
         r.total.toFixed(2), r.received.toFixed(2), r.outstanding.toFixed(2),
-        !r.paid ? "未收" : (Math.abs(r.outstanding) < 0.005 ? "已收清" : (r.outstanding > 0 ? "部分已收" : "多收")),
+        !r.paid ? "Unpaid" : (Math.abs(r.outstanding) < 0.005 ? "Paid in full" : (r.outstanding > 0 ? "Partly paid" : "Overpaid")),
         r.paidAt || ""
       ].map(csvCell).join(",")));
-      const tot = rows.reduce((t, r) => ({ count: t.count + r.count, signed: t.signed + r.signed, qty: t.qty + r.qty, base: t.base + r.base, over: t.over + r.over, surcharge: t.surcharge + r.surcharge, misc: t.misc + r.misc, total: t.total + r.total, received: t.received + r.received, outstanding: t.outstanding + r.outstanding }),
-        { count: 0, signed: 0, qty: 0, base: 0, over: 0, surcharge: 0, misc: 0, total: 0, received: 0, outstanding: 0 });
-      lines.push(["全月合計", tot.count, tot.signed, tot.qty, tot.base.toFixed(2), tot.over.toFixed(2), tot.surcharge.toFixed(2), tot.misc.toFixed(2), tot.total.toFixed(2), tot.received.toFixed(2), tot.outstanding.toFixed(2), "", ""].map(csvCell).join(","));
+      const tot = rows.reduce((t, r) => ({ count: t.count + r.count, groupCount: t.groupCount + r.groupCount, signed: t.signed + r.signed, qty: t.qty + r.qty, deliveryFee: t.deliveryFee + r.deliveryFee, surcharge: t.surcharge + r.surcharge, total: t.total + r.total, received: t.received + r.received, outstanding: t.outstanding + r.outstanding }),
+        { count: 0, groupCount: 0, signed: 0, qty: 0, deliveryFee: 0, surcharge: 0, total: 0, received: 0, outstanding: 0 });
+      lines.push(["Monthly total", tot.count, tot.groupCount, tot.signed, tot.qty, tot.deliveryFee.toFixed(2), tot.surcharge.toFixed(2), tot.total.toFixed(2), tot.received.toFixed(2), tot.outstanding.toFixed(2), "", ""].map(csvCell).join(","));
       lines.push("");
-      lines.push(["客人", "日期", "單號", "分店", "件數", "司機", "基本收費", "超件", "附加費", CUSTOMER_INCLUDE_MISC ? "雜費" : "雜費（唔收客人）", "客人價", "狀態"].map(csvCell).join(","));
-      rows.forEach(r => r.orders.forEach(o => {
-        const drv = state.users.find(u => u.id === o.driverId);
-        const c = customerCharge(o);
-        lines.push([r.customer, o.date, o.code, o.store, o.qty, drv ? drv.name : o.driverId, c.base.toFixed(2), c.over.toFixed(2), c.surcharge.toFixed(2), c.misc.toFixed(2), c.total.toFixed(2), o.status === "signed" ? "已簽收" : "未簽收"].map(csvCell).join(","));
+      lines.push(["Customer", "Date", "Shipment to", "DN Number", "", "Number of carton(s)", "Total Cartons Charged", "Delivery fee", "Tunnel", "Car park", "Additional Charge", "Total"].map(csvCell).join(","));
+      rows.forEach(r => r.groups.forEach(g => {
+        lines.push([displayCustomer(r.customer), g.date, g.store, g.orders.map(o => o.code).join(", "), "", g.orders.map(o => Number(o.qty) || 0).join("+"), g.qty,
+          g.customerFee.toFixed(2), "", "", g.surcharge.toFixed(2), g.total.toFixed(2)].map(csvCell).join(","));
       }));
       const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `對客月結_${ym}.csv`;
+      a.download = `Customer_Monthly_Statement_${ym}.csv`;
       a.click();
       logMsg(`已匯出對客月結 CSV（${ym}）`);
     }
+    // ---- 月結單 Excel（.xlsx，格式跟 Tung Shing Monthly Statement）----
+    function xmlEscape(s) { return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+    const CRC_TABLE = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+    function crc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+    function zipStore(files) {
+      const enc = new TextEncoder(); const chunks = []; const central = []; let offset = 0;
+      const u16 = v => [v & 255, (v >>> 8) & 255];
+      const u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+      files.forEach(f => {
+        const name = enc.encode(f.name), data = f.data instanceof Uint8Array ? f.data : enc.encode(f.data), crc = crc32(data);
+        const local = new Uint8Array([0x50,0x4B,3,4, ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x5C5E), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0)]);
+        chunks.push(local, name, data);
+        central.push(new Uint8Array([0x50,0x4B,1,2, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x5C5E), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(offset)]), name);
+        offset += local.length + name.length + data.length;
+      });
+      const centralSize = central.reduce((s, c) => s + c.length, 0);
+      const end = new Uint8Array([0x50,0x4B,5,6, ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(centralSize), ...u32(offset), ...u16(0)]);
+      return new Blob([...chunks, ...central, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    }
+    function photoBytes(dataUrl) {
+      const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ""));
+      if (!m) return null;
+      const bin = atob(m[2]); const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      let width = 900, height = 1200;
+      try {
+        if (m[1] === "png" && bytes.length > 24) {
+          width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+          height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+        } else if (m[1] === "jpeg") {
+          let i = 2;
+          while (i + 9 < bytes.length) {
+            if (bytes[i] !== 0xFF) { i++; continue; }
+            const marker = bytes[i + 1];
+            if (marker === 0xC0 || marker === 0xC1 || marker === 0xC2) {
+              height = (bytes[i + 5] << 8) | bytes[i + 6];
+              width = (bytes[i + 7] << 8) | bytes[i + 8];
+              break;
+            }
+            const len = (bytes[i + 2] << 8) | bytes[i + 3];
+            if (len < 2) break;
+            i += 2 + len;
+          }
+        } else if (m[1] === "webp" && bytes.length > 30 && String.fromCharCode(...bytes.slice(12, 16)) === "VP8X") {
+          width = 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16);
+          height = 1 + bytes[27] + (bytes[28] << 8) + (bytes[29] << 16);
+        }
+      } catch (e) {}
+      if (!(width > 0) || !(height > 0)) { width = 900; height = 1200; }
+      return { ext: m[1] === "jpeg" ? "jpg" : m[1], bytes, width, height };
+    }
+    function buildStatementXlsx(r, ym, bank) {
+      const months = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+      const [y, m] = ym.split("-").map(Number);
+      const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const title = `${customerDisplayName(r.customer)} Monthly Statement (1 ${months[m - 1]} - ${lastDay} ${months[m - 1]})`;
+      const headers = ["Date", "Shipment to", "DN Number", "", "Number of carton(s)", "Total Cartons Charged", "Delivery fee", "Tunnel", "Car park", "Additional Charge", "Total"];
+      const cols = ["A","B","C","D","E","F","G","H","I","J","K"];
+      const cellStr = (ref, style, v) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
+      const cellNum = (ref, style, v, formula) => `<c r="${ref}" s="${style}">${formula ? `<f>${xmlEscape(formula)}</f>` : ""}<v>${v}</v></c>`;
+      const cellBlank = (ref, style) => `<c r="${ref}" s="${style}"/>`;
+      // 先排 DN 相頁位置，月結單每個 DN 先可以 hyperlink 跳過去
+      const photoEntries = [];
+      r.groups.forEach(g => g.orders.forEach(o => {
+        const dnPhotos = orderDnPhotos(o).map(photoBytes).filter(Boolean);
+        const expensePhotos = orderExpensePhotos(o).map(photoBytes).filter(Boolean);
+        const sections = [];
+        if (dnPhotos.length) sections.push({ label: "DN Photos", photos: dnPhotos, labelRow: 0 });
+        if (expensePhotos.length) sections.push({ label: "Expense Photos", photos: expensePhotos, labelRow: 0 });
+        if (sections.length) photoEntries.push({ order: o, group: g, sections, headingRow: 0, statementRow: 0 });
+      }));
+      let photoRow = 4;
+      photoEntries.forEach(entry => {
+        entry.headingRow = photoRow;
+        photoRow += 1;
+        entry.sections.forEach(section => {
+          section.labelRow = photoRow;
+          photoRow += 1;
+          section.photos.forEach(p => {
+            p.displayWidth = Math.min(720, Math.max(360, p.width));
+            p.displayHeight = Math.round(p.displayWidth * p.height / p.width);
+            p.anchorRow = photoRow;
+            photoRow += Math.max(1, Math.ceil(p.displayHeight * 0.75 / 100));
+          });
+        });
+        photoRow += 1;
+      });
+      const photoByOrderId = new Map(photoEntries.map(e => [e.order.id, e]));
+      const merges = ["A1:K1", "A2:K2"];
+      const hyperlinks = [];
+      let rowsXml = `<row r="1" ht="28" customHeight="1">${cellStr("A1", 1, title)}${cols.slice(1).map(c => cellBlank(c + "1", 1)).join("")}</row>`;
+      rowsXml += `<row r="2" ht="18" customHeight="1">${cellStr("A2", 9, "Click DN Number to view DN / expense photos.")}${cols.slice(1).map(c => cellBlank(c + "2", 9)).join("")}</row>`;
+      rowsXml += `<row r="3" ht="30" customHeight="1">${headers.map((h, i) => cellStr(cols[i] + "3", 2, h)).join("")}</row>`;
+      let row = 4;
+      r.groups.forEach(g => {
+        const startRow = row;
+        const [gy, gm, gd] = String(g.date).split("-").map(Number);
+        const serial = Math.round(Date.UTC(gy, gm - 1, gd) / 86400000) + 25569;
+        g.orders.forEach((o, oi) => {
+          const entry = photoByOrderId.get(o.id);
+          if (entry) {
+            entry.statementRow = row;
+            hyperlinks.push(`<hyperlink ref="C${row}" location="'DN &amp; Expense Photos'!A${entry.headingRow}" display="${xmlEscape(o.code)}"/>`);
+          }
+          rowsXml += `<row r="${row}" ht="20" customHeight="1">` +
+            (oi === 0 ? cellNum("A" + row, 5, serial) : cellBlank("A" + row, 5)) +
+            (oi === 0 ? cellStr("B" + row, 3, g.store) : cellBlank("B" + row, 3)) +
+            cellStr("C" + row, entry ? 11 : 3, o.code) +
+            cellBlank("D" + row, 3) +
+            cellNum("E" + row, 4, Number(o.qty) || 0) +
+            (oi === 0 ? cellNum("F" + row, 4, g.qty) : cellBlank("F" + row, 4)) +
+            (oi === 0 ? cellNum("G" + row, 6, g.customerFee, `220+MAX(0,F${startRow}-10)*10`) : cellBlank("G" + row, 6)) +
+            cellBlank("H" + row, 6) + cellBlank("I" + row, 6) +
+            (oi === 0 ? cellNum("J" + row, 6, g.surcharge) : cellBlank("J" + row, 6)) +
+            (oi === 0 ? cellNum("K" + row, 6, g.total, `SUM(G${startRow}:J${startRow})`) : cellBlank("K" + row, 6)) +
+            `</row>`;
+          row++;
+        });
+        if (g.count > 1) ["A","B","D","F","G","H","I","J","K"].forEach(c => merges.push(`${c}${startRow}:${c}${row - 1}`));
+      });
+      const totalRow = row;
+      const firstData = 4, lastData = totalRow - 1;
+      rowsXml += `<row r="${totalRow}" ht="20" customHeight="1">${cols.map(c => {
+        if (c === "G") return cellStr("G" + totalRow, 10, "Total");
+        if (c === "K") return cellNum("K" + totalRow, 6, r.total, r.groups.length ? `SUM(K${firstData}:K${lastData})` : "0");
+        return cellBlank(c + totalRow, 3);
+      }).join("")}</row>`;
+      const bankLines = ["Bank Account Information", "Bank: " + (bank.bank || ""), "Account: " + (bank.account || ""), "Name: " + (bank.name || "")];
+      bankLines.forEach((line, i) => {
+        const br = totalRow + 2 + i;
+        merges.push(`A${br}:B${br}`);
+        rowsXml += `<row r="${br}">${cellStr("A" + br, i === 0 ? 11 : 3, line)}${cellBlank("B" + br, 3)}</row>`;
+      });
+      const widths = [12, 36, 26, 3, 15, 15, 16, 12, 12, 17, 16];
+      const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:K${totalRow + 5}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsXml}</sheetData><mergeCells count="${merges.length}">${merges.map(mg => `<mergeCell ref="${mg}"/>`).join("")}</mergeCells>${hyperlinks.length ? `<hyperlinks>${hyperlinks.join("")}</hyperlinks>` : ""}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+      const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd-mmm"/><numFmt numFmtId="165" formatCode="_($* #,##0.00_);_($* (#,##0.00);_($* &quot;-&quot;??_);_(@_)"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Times New Roman"/></font><font><b/><sz val="16"/><name val="Times New Roman"/></font><font><b/><sz val="11"/><name val="Times New Roman"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Times New Roman"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+      const zipFiles = [
+        { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Default Extension="webp" ContentType="image/webp"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${photoEntries.length ? `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` : ""}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+        { name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+        { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/>${photoEntries.length ? `<sheet name="DN &amp; Expense Photos" sheetId="2" r:id="rId3"/>` : ""}</sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'Sheet1'!$1:$3</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>` },
+        { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${photoEntries.length ? `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>` : ""}</Relationships>` },
+        { name: "xl/worksheets/sheet1.xml", data: sheet },
+        { name: "xl/styles.xml", data: styles }
+      ];
+      if (photoEntries.length) {
+        let photoRowsXml = `<row r="1" ht="28" customHeight="1">${cellStr("A1", 1, "DN / Expense Photos")}</row>`;
+        photoRowsXml += `<row r="2" ht="20" customHeight="1">${cellStr("A2", 12, "Back to statement")}</row>`;
+        const photoHyperlinks = [`<hyperlink ref="A2" location="Sheet1!A1" display="Back to statement"/>`];
+        const drawingAnchors = [];
+        const drawingRels = [];
+        let imageNo = 0;
+        photoEntries.forEach(entry => {
+          const o = entry.order, g = entry.group;
+          photoRowsXml += `<row r="${entry.headingRow}" ht="22" customHeight="1">${cellStr("A" + entry.headingRow, 11, `${o.code} | ${g.date} | ${g.store}`)}${cellStr("B" + entry.headingRow, 12, "Back to statement")}</row>`;
+          photoHyperlinks.push(`<hyperlink ref="B${entry.headingRow}" location="Sheet1!C${entry.statementRow}" display="Back to statement"/>`);
+          entry.sections.forEach(section => {
+            photoRowsXml += `<row r="${section.labelRow}" ht="21" customHeight="1">${cellStr("A" + section.labelRow, 11, section.label)}</row>`;
+            section.photos.forEach(p => {
+              imageNo++;
+              const rowsNeeded = Math.max(1, Math.ceil(p.displayHeight * 0.75 / 100));
+              for (let i = 0; i < rowsNeeded; i++) photoRowsXml += `<row r="${p.anchorRow + i}" ht="100" customHeight="1"/>`;
+              drawingAnchors.push(`<oneCellAnchor><from><col>0</col><colOff>0</colOff><row>${p.anchorRow - 1}</row><rowOff>0</rowOff></from><ext cx="${p.displayWidth * 9525}" cy="${p.displayHeight * 9525}"/><pic><nvPicPr><cNvPr id="${imageNo + 1}" name="Photo ${xmlEscape(o.code)} ${imageNo}"/><cNvPicPr/></nvPicPr><blipFill><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId${imageNo}"/><a:stretch xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fillRect/></a:stretch></blipFill><spPr><a:prstGeom xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" prst="rect"/></spPr></pic><clientData/></oneCellAnchor>`);
+              drawingRels.push(`<Relationship Id="rId${imageNo}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${imageNo}.${p.ext}"/>`);
+              zipFiles.push({ name: `xl/media/image${imageNo}.${p.ext}`, data: p.bytes });
+            });
+          });
+        });
+        const photoSheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B${photoRow}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="95" customWidth="1"/><col min="2" max="2" width="18" customWidth="1"/></cols><sheetData>${photoRowsXml}</sheetData><hyperlinks>${photoHyperlinks.join("")}</hyperlinks><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/><drawing r:id="rId1"/></worksheet>`;
+        zipFiles.push({ name: "xl/worksheets/sheet2.xml", data: photoSheet });
+        zipFiles.push({ name: "xl/worksheets/_rels/sheet2.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>` });
+        zipFiles.push({ name: "xl/drawings/drawing1.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">${drawingAnchors.join("")}</wsDr>` });
+        zipFiles.push({ name: "xl/drawings/_rels/drawing1.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRels.join("")}</Relationships>` });
+      }
+      return zipStore(zipFiles);
+    }
+    function openOrderPhoto(orderId) {
+      const o = state.orders.find(x => x.id === orderId);
+      const src = o ? (orderDnPhotos(o)[0] || orderExpensePhotos(o)[0] || "") : "";
+      if (src) openPhotoModal(src); else alert("呢張 DN 未有相");
+    }
+    function exportCustomerStatement(idx) {
+      if (!currentUser || currentUser.role !== "admin") return;
+      const r = customerViewCache.rows[idx];
+      if (!r) return;
+      saveBankInfo();
+      const blob = buildStatementXlsx(r, customerViewCache.ym, loadBankInfo());
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${String(customerDisplayName(r.customer)).replace(/[\\/:*?"<>|]/g, "_")}_Monthly_Statement_${customerViewCache.ym}.xlsx`;
+      a.click();
+      logMsg(`已匯出 ${r.customer} 月結單 Excel（${customerViewCache.ym}，應收 $${r.total.toFixed(2)}）`);
+    }
+
+    // ===== 逐位司機月結單 Excel（中文；管理員逐位匯出，司機只可匯出自己）=====
+    function driverStatementData(driverId, ym) {
+      const feeMap = orderFeeInfoMap();
+      const monthOrders = state.orders.filter(o => (o.date || "").startsWith(ym));
+      const orders = monthOrders.filter(o => o.driverId === driverId)
+        .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || String(a.store || "").localeCompare(String(b.store || ""), "zh-Hant") || String(a.code || "").localeCompare(String(b.code || "")));
+      const rows = orders.map(o => {
+        const ex = o.expenses || {};
+        const info = feeMap.get(o.id);
+        const group = info ? info.group : null;
+        return {
+          order: o,
+          date: o.date || "",
+          store: o.store || "",
+          code: o.code || "",
+          qty: Number(o.qty) || 0,
+          fee: allocatedDriverFee(o, feeMap),
+          tunnel: Number(ex.tunnel) || 0,
+          parking: Number(ex.parking) || 0,
+          other: Number(ex.other) || 0,
+          surcharge: Number(o.surcharge) || 0,
+          note: group && group.count > 1
+            ? (info.isPrimary ? `同日同舖${group.count}單共${group.qty}件，運費合併計一次` : "已合併計入同日同舖另一張單")
+            : ""
+        };
+      });
+      const totals = rows.reduce((t, r) => ({
+        count: t.count + 1,
+        qty: t.qty + r.qty,
+        fee: t.fee + r.fee,
+        tunnel: t.tunnel + r.tunnel,
+        parking: t.parking + r.parking,
+        other: t.other + r.other,
+        surcharge: t.surcharge + r.surcharge
+      }), { count: 0, qty: 0, fee: 0, tunnel: 0, parking: 0, other: 0, surcharge: 0 });
+      totals.expenses = totals.tunnel + totals.parking + totals.other;
+      const allCount = monthOrders.length;
+      const allExpenses = monthOrders.reduce((sum, o) => {
+        const ex = o.expenses || {};
+        return sum + (Number(ex.tunnel) || 0) + (Number(ex.parking) || 0) + (Number(ex.other) || 0);
+      }, 0);
+      const perOrder = allCount ? allExpenses / allCount : 0;
+      const share = totals.count * perOrder;
+      const diff = totals.expenses - share;
+      const net = EXPENSE_MODE === "allocated"
+        ? totals.fee + totals.expenses + totals.surcharge - share
+        : totals.fee + totals.expenses + totals.surcharge;
+      return { rows, totals, allCount, allExpenses, perOrder, share, diff, net };
+    }
+    function buildDriverStatementXlsx(driver, ym) {
+      const data = driverStatementData(driver.id, ym);
+      const [year, month] = ym.split("-").map(Number);
+      const modeLabel = EXPENSE_MODE === "allocated" ? "雜費分攤版" : "雜費實報實銷版";
+      const title = `司機月結單（${year}年${month}月）- ${driver.name}`;
+      const subtitle = EXPENSE_MODE === "allocated"
+        ? `${modeLabel}｜應得 = 運費 + 自己雜費 + 附加費 - 分攤雜費`
+        : `${modeLabel}｜應得 = 運費 + 自己雜費 + 附加費`;
+      const headers = ["日期", "分店", "DN", "件數", "運費", "隧道費", "泊車費", "其他雜費", "附加費", "備註"];
+      const cols = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+      const cellStr = (ref, style, v) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
+      const cellNum = (ref, style, v, formula) => `<c r="${ref}" s="${style}">${formula ? `<f>${xmlEscape(formula)}</f>` : ""}<v>${v}</v></c>`;
+      const cellBlank = (ref, style) => `<c r="${ref}" s="${style}"/>`;
+      const merges = ["A1:J1", "A2:J2"];
+      let rowsXml = `<row r="1" ht="28" customHeight="1">${cellStr("A1", 1, title)}${cols.slice(1).map(c => cellBlank(c + "1", 1)).join("")}</row>`;
+      rowsXml += `<row r="2" ht="20" customHeight="1">${cellStr("A2", 8, subtitle)}${cols.slice(1).map(c => cellBlank(c + "2", 8)).join("")}</row>`;
+      rowsXml += `<row r="3" ht="24" customHeight="1">${headers.map((h, i) => cellStr(cols[i] + "3", 2, h)).join("")}</row>`;
+      let row = 4;
+      data.rows.forEach(r => {
+        rowsXml += `<row r="${row}" ht="20" customHeight="1">` +
+          cellStr("A" + row, 4, r.date) +
+          cellStr("B" + row, 3, r.store) +
+          cellStr("C" + row, 3, r.code) +
+          cellNum("D" + row, 4, r.qty) +
+          cellNum("E" + row, 5, r.fee) +
+          cellNum("F" + row, 5, r.tunnel) +
+          cellNum("G" + row, 5, r.parking) +
+          cellNum("H" + row, 5, r.other) +
+          cellNum("I" + row, 5, r.surcharge) +
+          cellStr("J" + row, 3, r.note) +
+          `</row>`;
+        row++;
+      });
+      const totalRow = row;
+      const firstData = 4;
+      const lastData = totalRow - 1;
+      const sumFormula = col => data.rows.length ? `SUM(${col}${firstData}:${col}${lastData})` : "0";
+      merges.push(`A${totalRow}:C${totalRow}`);
+      rowsXml += `<row r="${totalRow}" ht="22" customHeight="1">` +
+        cellStr("A" + totalRow, 6, "合計") + cellBlank("B" + totalRow, 6) + cellBlank("C" + totalRow, 6) +
+        cellNum("D" + totalRow, 4, data.totals.qty, sumFormula("D")) +
+        cellNum("E" + totalRow, 5, data.totals.fee, sumFormula("E")) +
+        cellNum("F" + totalRow, 5, data.totals.tunnel, sumFormula("F")) +
+        cellNum("G" + totalRow, 5, data.totals.parking, sumFormula("G")) +
+        cellNum("H" + totalRow, 5, data.totals.other, sumFormula("H")) +
+        cellNum("I" + totalRow, 5, data.totals.surcharge, sumFormula("I")) +
+        cellStr("J" + totalRow, 6, `共 ${data.totals.count} 單`) +
+        `</row>`;
+      let summaryRow = totalRow + 2;
+      const summaryRefs = {};
+      const addSummary = (key, label, value, formula, note, money = true, bold = false) => {
+        const r = summaryRow++;
+        summaryRefs[key] = "D" + r;
+        merges.push(`A${r}:C${r}`, `D${r}:E${r}`, `F${r}:J${r}`);
+        rowsXml += `<row r="${r}" ht="21" customHeight="1">` +
+          cellStr("A" + r, bold ? 6 : 3, label) + cellBlank("B" + r, bold ? 6 : 3) + cellBlank("C" + r, bold ? 6 : 3) +
+          cellNum("D" + r, bold ? 7 : (money ? 5 : 4), value, formula) + cellBlank("E" + r, bold ? 7 : (money ? 5 : 4)) +
+          cellStr("F" + r, 3, note || "") + cols.slice(6).map(c => cellBlank(c + r, 3)).join("") +
+          `</row>`;
+        return r;
+      };
+      addSummary("fee", "運費合計", data.totals.fee, `E${totalRow}`, "同日同舖合併運費已計一次");
+      addSummary("expenses", EXPENSE_MODE === "allocated" ? "自己雜費合計" : "自己雜費合計（實報實銷）", data.totals.expenses, `SUM(F${totalRow}:H${totalRow})`, "隧道費 + 泊車費 + 其他雜費");
+      addSummary("surcharge", "附加費合計", data.totals.surcharge, `I${totalRow}`, "唔攤分，全數計入應得");
+      if (EXPENSE_MODE === "allocated") {
+        addSummary("allCount", "全體司機總單數", data.allCount, "", "全月所有司機派送單數", false);
+        addSummary("allExpenses", "全體司機總雜費", data.allExpenses, "", "全月所有司機雜費合計");
+        addSummary("perOrder", "每單分攤雜費", data.perOrder, `IF(${summaryRefs.allCount}=0,0,${summaryRefs.allExpenses}/${summaryRefs.allCount})`, "全體總雜費 ÷ 全體總單數");
+        addSummary("count", "本人派送單數", data.totals.count, "", "", false);
+        addSummary("share", "分攤雜費", data.share, `${summaryRefs.perOrder}*${summaryRefs.count}`, "每單分攤 × 本人單數");
+        addSummary("diff", "多除少補", data.diff, `${summaryRefs.expenses}-${summaryRefs.share}`, data.diff >= 0 ? "正數代表補回" : "負數代表扣回");
+        addSummary("net", "實際應得", data.net, `${summaryRefs.fee}+${summaryRefs.expenses}+${summaryRefs.surcharge}-${summaryRefs.share}`, "運費 + 自己雜費 + 附加費 - 分攤雜費", true, true);
+      } else {
+        addSummary("net", "實際應得", data.net, `${summaryRefs.fee}+${summaryRefs.expenses}+${summaryRefs.surcharge}`, "運費 + 自己雜費 + 附加費", true, true);
+      }
+      const widths = [13, 32, 20, 10, 14, 13, 13, 14, 13, 38];
+      const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:J${summaryRow - 1}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsXml}</sheetData><mergeCells count="${merges.length}">${merges.map(mg => `<mergeCell ref="${mg}"/>`).join("")}</mergeCells><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+      const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="165" formatCode="_($* #,##0.00_);_($* (#,##0.00);_($* &quot;-&quot;??_);_(@_)"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Microsoft JhengHei"/></font><font><b/><sz val="16"/><name val="Microsoft JhengHei"/></font><font><b/><sz val="11"/><name val="Microsoft JhengHei"/></font><font><sz val="10"/><color rgb="FF595959"/><name val="Microsoft JhengHei"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="165" fontId="2" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+      return zipStore([
+        { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+        { name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+        { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="司機月結單" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'司機月結單'!$1:$3</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>` },
+        { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+        { name: "xl/worksheets/sheet1.xml", data: sheet },
+        { name: "xl/styles.xml", data: styles }
+      ]);
+    }
+    function exportDriverStatement(driverId) {
+      if (!currentUser) return;
+      if (currentUser.role !== "admin" && driverId !== currentUser.id) { alert("你只可以匯出自己嘅司機月結單"); return; }
+      const ym = document.getElementById("monthPicker")?.value || hkDateKey().slice(0, 7);
+      const driver = state.users.find(u => u.id === driverId) || { id: driverId, name: driverId, role: "driver" };
+      const blob = buildDriverStatementXlsx(driver, ym);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `司機月結單_${String(driver.name).replace(/[\\/:*?"<>|]/g, "_")}_${ym}.xlsx`;
+      a.click();
+      const data = driverStatementData(driverId, ym);
+      logMsg(`已匯出 ${driver.name} 司機月結單 Excel（${ym}，應得 $${data.net.toFixed(2)}）`);
+    }
     function exportMonthCsv(){
+      const feeMap=orderFeeInfoMap();
       const {ym,rows}=monthRows();
       const isAdmin=currentUser.role==="admin";
       const allOrders=state.orders.filter(o=>(o.date||"").startsWith(ym));
@@ -1340,7 +1783,7 @@
       const byDrv={};
       allOrders.forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
         if(!byDrv[o.driverId])byDrv[o.driverId]={count:0,amount:0,exp:0,surcharge:0};
-        byDrv[o.driverId].count++;byDrv[o.driverId].amount+=Number(o.amount)||0;byDrv[o.driverId].exp+=exp;byDrv[o.driverId].surcharge+=Number(o.surcharge)||0;});
+        byDrv[o.driverId].count++;byDrv[o.driverId].amount+=allocatedDriverFee(o,feeMap);byDrv[o.driverId].exp+=exp;byDrv[o.driverId].surcharge+=Number(o.surcharge)||0;});
       Object.entries(byDrv).filter(([id])=>isAdmin||id===currentUser.id).forEach(([id,r])=>{const drv=state.users.find(u=>u.id===id);const share=r.count*perOrder;
         lines.push([drv?drv.name:id,r.count,r.amount,r.exp,r.surcharge,share.toFixed(2),(r.exp-share).toFixed(2),(r.amount+r.exp+r.surcharge-share).toFixed(2)].map(csvCell).join(","));});
       const blob=new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8;"});
@@ -1360,6 +1803,7 @@
         "隧道費","泊車費","其他雜費","雜費合計","總結算","狀態",
         "簽收人","簽收時間","建立時間","相片數量","附加費","備註2","備註3"
       ];
+      const feeMap = orderFeeInfoMap();
       const rows = state.orders.map(o => {
         const drv = state.users.find(u => u.id === o.driverId);
         const ex = o.expenses || {};
@@ -1367,12 +1811,12 @@
         const parking = Number(ex.parking) || 0;
         const other = Number(ex.other) || 0;
         const expTotal = tunnel + parking + other;
-        const total = (Number(o.amount) || 0) + expTotal;
-        const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
+        const feeInfo = feeMap.get(o.id); const allocFee = allocatedDriverFee(o, feeMap); const total = allocFee + expTotal;
+        const photoCount = orderPhotoCount(o);
         return [
           o.id, o.code, o.date, o.store, o.driverId, drv ? drv.name : o.driverId,
-          o.qty, o.amount, tunnel, parking, other, expTotal, total, o.status,
-          o.signedBy || "", o.signedAt || "", o.createdAt || "", photoCount, o.surcharge || 0, "", ""
+          o.qty, allocFee, tunnel, parking, other, expTotal, total, o.status,
+          o.signedBy || "", o.signedAt || "", o.createdAt || "", photoCount, o.surcharge || 0, feeInfo && feeInfo.group.count > 1 ? `同日同舖${feeInfo.group.count}單共${feeInfo.group.qty}件，運費合併計一次$${feeInfo.group.driverFee}` : "", ""
         ].map(csvCell).join(",");
       });
       const blob = new Blob(["\uFEFF" + headers.map(csvCell).join(",") + "\n" + rows.join("\n")], { type: "text/csv;charset=utf-8;" });
@@ -1411,7 +1855,7 @@
       document.getElementById("statDateLabel").textContent = (currentMode === "today" || filterVal) ? selectedDate : today;
       document.getElementById("stDayCount").textContent = statRows.length;
       document.getElementById("stDaySigned").textContent = statRows.filter(o => o.status === "signed").length;
-      document.getElementById("stDayAmt").textContent = "$" + statRows.reduce((s, o) => s + (Number(o.amount) || 0), 0);
+      const feeMap = orderFeeInfoMap(); document.getElementById("stDayAmt").textContent = "$" + statRows.reduce((s, o) => s + allocatedDriverFee(o, feeMap), 0);
       document.getElementById("stDayExp").textContent = "$" + dayExp;
 
       const listEl = document.getElementById("orderList");
@@ -1423,16 +1867,19 @@
             const statusBadge = o.status === "signed"
               ? `<span class="badge ok">已簽收 (${escapeHtml(o.signedBy || "完成")})</span>`
               : `<span class="badge">待簽收</span>`;
-            const thumbs = Array.isArray(o.photos) && o.photos.length
-              ? `<div class="photo-grid">${o.photos.map(safePhotoSrc).filter(Boolean).map(src => `<img class="thumb" src="${escapeAttr(src)}" onclick="openPhotoModal(this.src)" />`).join("")}</div>`
-              : "";
+            const dnThumbs = orderDnPhotos(o);
+            const expenseThumbs = orderExpensePhotos(o);
+            const thumbs = [
+              dnThumbs.length ? `<div class="muted" style="margin-top:8px;">DN 相</div><div class="photo-grid">${dnThumbs.map(src => `<img class="thumb" src="${escapeAttr(src)}" onclick="openPhotoModal(this.src)" />`).join("")}</div>` : "",
+              expenseThumbs.length ? `<div class="muted" style="margin-top:8px;">雜費相</div><div class="photo-grid">${expenseThumbs.map(src => `<img class="thumb" src="${escapeAttr(src)}" onclick="openPhotoModal(this.src)" />`).join("")}</div>` : ""
+            ].join("");
             return `
               <div class="order-item">
                 <div class="topbar">
                   <div><strong>${escapeHtml(o.code)}</strong> · ${escapeHtml(o.store)}</div>
                   ${statusBadge}
                 </div>
-                <div class="muted" style="margin-top:4px;">${escapeHtml(o.date)} ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)} ｜ ${escapeHtml(o.qty)}件 ｜ 運費 $${escapeHtml(o.amount)} ｜ 雜費 $${expTotal}${o.surcharge?` ｜ 附加費 $${escapeHtml(o.surcharge)}`:""}${isAdmin&&o.customer?` ｜ 客人：${escapeHtml(o.customer)}`:""}</div>${o.address?`<div class="muted">${escapeHtml(o.address)}</div>`:""}
+                <div class="muted" style="margin-top:4px;">${escapeHtml(o.date)} ｜ 司機：${escapeHtml(drv ? drv.name : o.driverId)} ｜ ${escapeHtml(o.qty)}件 ｜ 運費 $${escapeHtml(allocatedDriverFee(o, feeMap))}${feeMap.get(o.id) && feeMap.get(o.id).group.count > 1 ? (feeMap.get(o.id).isPrimary ? `（同日同舖${feeMap.get(o.id).group.count}單共${feeMap.get(o.id).group.qty}件合併計一次）` : "（已合併計入同日同舖另一張單）") : ""} ｜ 雜費 $${expTotal}${o.surcharge?` ｜ 附加費 $${escapeHtml(o.surcharge)}`:""}${isAdmin&&o.customer?` ｜ 客人：${escapeHtml(o.customer)}`:""}</div>${o.address?`<div class="muted">${escapeHtml(o.address)}</div>`:""}
                 ${thumbs}
                 <div style="margin-top:8px;">
                   <button class="sec sm" onclick="openNavigation('${escapeAttr(o.id)}')">導航</button>
