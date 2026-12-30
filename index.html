@@ -394,7 +394,7 @@
       { id: "siufung", name: "兆峰", role: "driver" }
     ];
 
-    let state = { users: DEFAULT_USERS.slice(), orders: [], customerPayments: {} };
+    let state = { users: DEFAULT_USERS.slice(), orders: [], customerPayments: {}, deletedOrders: {} };
     let currentUser = null;
     let currentMode = "today";
     let signingOrderId = null;
@@ -846,7 +846,195 @@
       return r;
     }
 
-    async function pushCloud() {
+    // ===== 合併同步：兩版／多人同時操作唔互相覆寫 =====
+    let lastSyncedState = null;
+    let pushCloudPromise = null;
+    let pushCloudQueued = false;
+
+    function cloneJson(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+    function stableStringify(v) {
+      if (v === null || typeof v !== "object") return JSON.stringify(v);
+      if (Array.isArray(v)) return "[" + v.map(stableStringify).join(",") + "]";
+      return "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + stableStringify(v[k])).join(",") + "}";
+    }
+    function sameJson(a, b) { return stableStringify(a) === stableStringify(b); }
+    function normalizeStateData(d) {
+      const src = (d && typeof d === "object" && !Array.isArray(d)) ? d : {};
+      const out = {
+        users: Array.isArray(src.users) && src.users.length ? cloneJson(src.users) : DEFAULT_USERS.map(u => ({ ...u })),
+        orders: Array.isArray(src.orders) ? cloneJson(src.orders) : [],
+        customerPayments: (src.customerPayments && typeof src.customerPayments === "object" && !Array.isArray(src.customerPayments)) ? cloneJson(src.customerPayments) : {},
+        deletedOrders: (src.deletedOrders && typeof src.deletedOrders === "object" && !Array.isArray(src.deletedOrders)) ? cloneJson(src.deletedOrders) : {}
+      };
+      stripPins(out.users);
+      return out;
+    }
+    function mergePhotoList(base, local, cloud) {
+      const b = Array.isArray(base) ? base : [];
+      const l = Array.isArray(local) ? local : [];
+      const c = Array.isArray(cloud) ? cloud : [];
+      const deleted = new Set(b.filter(x => !l.includes(x)));
+      const added = l.filter(x => !b.includes(x));
+      return [...new Set([...c.filter(x => !deleted.has(x)), ...added])];
+    }
+    function mergeOneDriveMeta(base, local, cloud) {
+      const b = base || {}, l = local || {}, c = cloud || {};
+      const out = {};
+      ["dn", "expense"].forEach(type => {
+        const bm = b[type] || {}, lm = l[type] || {}, cm = c[type] || {};
+        const preferred = (lm.expiryVerified && lm.link) ? lm : ((cm.expiryVerified && cm.link) ? cm :
+          (String(lm.lastSyncAt || "") > String(cm.lastSyncAt || "") ? lm : cm));
+        out[type] = {
+          ...cloneJson(cm), ...cloneJson(lm),
+          link: preferred.link || lm.link || cm.link || "",
+          folder: preferred.folder || lm.folder || cm.folder || "",
+          folderId: preferred.folderId || lm.folderId || cm.folderId || "",
+          permissionId: preferred.permissionId || lm.permissionId || cm.permissionId || "",
+          expiresAt: preferred.expiresAt || lm.expiresAt || cm.expiresAt || "",
+          expiryVerified: Boolean(preferred.expiryVerified),
+          uploadedHashes: [...new Set([...(cm.uploadedHashes || []), ...(lm.uploadedHashes || [])])],
+          archivedHashes: [...new Set([...(cm.archivedHashes || []), ...(lm.archivedHashes || [])])],
+          failed: Boolean(lm.failed && cm.failed),
+          lastSyncAt: [lm.lastSyncAt || "", cm.lastSyncAt || ""].sort().pop() || ""
+        };
+        if (!out[type].link) out[type].expiryVerified = false;
+      });
+      return out;
+    }
+    function mergeOrder(base, local, cloud) {
+      if (!base) {
+        // 冇共同版本：以雲端為底，合併本機相片同較新簽收資料，避免唔見相。
+        const out = cloneJson(cloud);
+        out.dnPhotos = [...new Set([...(cloud.dnPhotos || cloud.photos || []), ...(local.dnPhotos || local.photos || [])])];
+        out.photos = out.dnPhotos.slice();
+        out.expensePhotos = [...new Set([...(cloud.expensePhotos || []), ...(local.expensePhotos || [])])];
+        if (String(local.signedAt || "") > String(cloud.signedAt || "")) {
+          ["status", "signedBy", "signedAt", "expenses", "surcharge"].forEach(k => { if (local[k] !== undefined) out[k] = cloneJson(local[k]); });
+        }
+        out.oneDrive = mergeOneDriveMeta(null, local.oneDrive, cloud.oneDrive);
+        return out;
+      }
+      const out = cloneJson(cloud);
+      const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(cloud)]);
+      keys.forEach(k => {
+        if (["photos", "dnPhotos", "expensePhotos", "oneDrive", "expenses", "updatedAt"].includes(k)) return;
+        if (!sameJson(local[k], base[k])) out[k] = cloneJson(local[k]);
+      });
+      const baseDn = [...new Set([...(base.dnPhotos || []), ...(base.photos || [])])];
+      const localDn = [...new Set([...(local.dnPhotos || []), ...(local.photos || [])])];
+      const cloudDn = [...new Set([...(cloud.dnPhotos || []), ...(cloud.photos || [])])];
+      out.dnPhotos = mergePhotoList(baseDn, localDn, cloudDn);
+      out.photos = out.dnPhotos.slice();
+      out.expensePhotos = mergePhotoList(base.expensePhotos, local.expensePhotos, cloud.expensePhotos);
+      out.expenses = { ...(cloud.expenses || {}) };
+      ["tunnel", "parking", "other"].forEach(k => {
+        if (!sameJson((local.expenses || {})[k], (base.expenses || {})[k])) out.expenses[k] = (local.expenses || {})[k] || 0;
+      });
+      out.oneDrive = mergeOneDriveMeta(base.oneDrive, local.oneDrive, cloud.oneDrive);
+      out.updatedAt = [local.updatedAt || "", cloud.updatedAt || "", new Date().toISOString()].sort().pop();
+      return out;
+    }
+    function mergeRecords(baseList, localList, cloudList, mergeOne) {
+      const base = new Map((baseList || []).map(x => [x.id, x]));
+      const local = new Map((localList || []).map(x => [x.id, x]));
+      const cloud = new Map((cloudList || []).map(x => [x.id, x]));
+      const ids = new Set([...base.keys(), ...local.keys(), ...cloud.keys()]);
+      const out = [];
+      ids.forEach(id => {
+        const b = base.get(id), l = local.get(id), c = cloud.get(id);
+        if (l && c) {
+          if (b && sameJson(l, b)) out.push(cloneJson(c));
+          else if (b && sameJson(c, b)) out.push(cloneJson(l));
+          else if (sameJson(l, c)) out.push(cloneJson(l));
+          else out.push(mergeOne(b, l, c));
+        } else if (l && !c) {
+          // 雲端冇：本機新增，或者雲端已刪但本機有新改動；兩者都保留，避免唔見資料。
+          if (!b || !sameJson(l, b)) out.push(cloneJson(l));
+        } else if (!l && c) {
+          // 本機冇：雲端新增保留；本機刪除而雲端冇改先真刪；雲端有改就保留並提示。
+          if (!b) out.push(cloneJson(c));
+          else if (!sameJson(c, b)) { out.push(cloneJson(c)); logMsg("同步衝突：訂單 " + (c.code || id) + " 本機已刪但雲端有改動，已保留雲端版本"); }
+        }
+      });
+      return out;
+    }
+    function mergeKeyed(baseObj, localObj, cloudObj) {
+      const base = baseObj || {}, local = localObj || {}, cloud = cloudObj || {};
+      const out = {};
+      new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(cloud)]).forEach(k => {
+        const b = base[k], l = local[k], c = cloud[k];
+        if (l !== undefined && c !== undefined) out[k] = cloneJson(sameJson(l, b) ? c : l);
+        else if (l !== undefined) { if (b === undefined || !sameJson(l, b)) out[k] = cloneJson(l); }
+        else if (c !== undefined) { if (b === undefined || !sameJson(c, b)) out[k] = cloneJson(c); }
+      });
+      return out;
+    }
+    function mergeStates(baseRaw, localRaw, cloudRaw) {
+      const local = normalizeStateData(localRaw);
+      const cloud = normalizeStateData(cloudRaw);
+      const base = baseRaw ? normalizeStateData(baseRaw) : null;
+      const deletedOrders = {};
+      [cloud.deletedOrders, local.deletedOrders].forEach(src => Object.entries(src || {}).forEach(([id, at]) => {
+        if (!deletedOrders[id] || String(at) > String(deletedOrders[id])) deletedOrders[id] = at;
+      }));
+      let orders = mergeRecords(base ? base.orders : [], local.orders, cloud.orders, mergeOrder);
+      // 刪除記錄：訂單冇喺合併結果先保留 tombstone；衝突保留訂單時清走 tombstone。
+      const orderIds = new Set(orders.map(o => o.id));
+      Object.keys(deletedOrders).forEach(id => { if (orderIds.has(id)) delete deletedOrders[id]; });
+      // 本機／雲端明確刪除而且合併後唔存在，補 tombstone 防止舊版帶返嚟。
+      if (base) {
+        const localIds = new Set(local.orders.map(o => o.id));
+        const cloudIds = new Set(cloud.orders.map(o => o.id));
+        base.orders.forEach(o => {
+          if ((!localIds.has(o.id) || !cloudIds.has(o.id)) && !orderIds.has(o.id) && !deletedOrders[o.id]) {
+            deletedOrders[o.id] = new Date().toISOString();
+          }
+        });
+      }
+      const users = base ? mergeRecords(base.users, local.users, cloud.users, (b, l, c) => {
+        const out = cloneJson(c);
+        Object.keys(l).forEach(k => { if (!sameJson(l[k], b[k])) out[k] = cloneJson(l[k]); });
+        return out;
+      }) : cloud.users;
+      return {
+        users: users.length ? users : cloud.users,
+        orders,
+        customerPayments: mergeKeyed(base ? base.customerPayments : {}, local.customerPayments, cloud.customerPayments),
+        deletedOrders
+      };
+    }
+    function adoptSyncedState(next) {
+      state = normalizeStateData(next);
+      lastSyncedState = cloneJson(state);
+      if (currentUser) {
+        const fresh = state.users.find(u => u.id === currentUser.id);
+        if (fresh) currentUser = fresh;
+      }
+      saveLocal();
+      fillUsers();
+      renderAccountManager();
+      renderAll();
+      if (isAdminUser()) renderOneDrivePanel();
+    }
+    function adoptMergedPreservingLocal(localSnapshot, merged) {
+      const current = normalizeStateData(state);
+      if (sameJson(current, localSnapshot)) { adoptSyncedState(merged); return; }
+      // 上載期間用戶又改咗資料：保留新改動，排隊再合併上載。
+      const preserved = mergeStates(localSnapshot, current, merged);
+      state = preserved;
+      lastSyncedState = cloneJson(merged);
+      pushCloudQueued = true;
+      saveLocal(); fillUsers(); renderAccountManager(); renderAll();
+      if (isAdminUser()) renderOneDrivePanel();
+    }
+    async function fetchCloudState() {
+      const r = await dbFetch("state.json", { headers: { "X-Firebase-ETag": "true" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const data = await r.json();
+      const etag = r.headers && r.headers.get ? r.headers.get("ETag") : null;
+      return { data: data && typeof data === "object" ? normalizeStateData(data) : null, etag: etag || "null_etag" };
+    }
+    async function pushCloudOnce() {
       stripPins(state.users);
       saveLocal();
       if (!authSession) {
@@ -854,58 +1042,73 @@
         setSyncBadge(false, "未登入，改動只存本機");
         return false;
       }
-      try {
+      const localSnapshot = normalizeStateData(state);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const cloud = await fetchCloudState();
+        const merged = cloud.data ? mergeStates(lastSyncedState, localSnapshot, cloud.data) : localSnapshot;
+        if (cloud.data && sameJson(merged, cloud.data)) {
+          adoptMergedPreservingLocal(localSnapshot, merged);
+          pendingSync = false;
+          setSyncBadge(true, "雲端已同步");
+          return true;
+        }
         const r = await dbFetch("state.json", {
           method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
+          headers: { "Content-Type": "application/json", "if-match": cloud.etag },
+          body: JSON.stringify(merged)
         });
+        if (r.status === 412) continue; // 合併期間另一版寫入，重新讀取再合併
         if (!r.ok) throw new Error("HTTP " + r.status);
-        pendingSync = false;
+        adoptMergedPreservingLocal(localSnapshot, merged);
+        pendingSync = pushCloudQueued;
         setSyncBadge(true, "雲端已同步");
         return true;
-      } catch (e) {
-        pendingSync = true;
-        setSyncBadge(false, "未同步，撳立即同步重試");
-        logMsg("雲端寫入失敗，已存本機；恢復網絡後撳「立即同步」重試");
-        return false;
       }
+      throw new Error("同步衝突重試多次仍未成功");
     }
-
+    async function pushCloud() {
+      if (pushCloudPromise) { pushCloudQueued = true; return pushCloudPromise; }
+      pushCloudPromise = (async () => {
+        let ok = false;
+        do {
+          pushCloudQueued = false;
+          try { ok = await pushCloudOnce(); }
+          catch (e) {
+            pendingSync = true;
+            setSyncBadge(false, "未同步，撳立即同步重試");
+            logMsg("雲端合併寫入失敗，已存本機；恢復網絡後撳「立即同步」重試");
+            ok = false;
+          }
+        } while (pushCloudQueued && ok);
+        return ok;
+      })();
+      try { return await pushCloudPromise; }
+      finally { pushCloudPromise = null; }
+    }
     async function pullCloud() {
-      if (!authSession) return false; // 未登入唔 fetch state
-      // 有未上傳改動時唔好 pull，否則會用雲端舊資料覆寫本機新資料
+      if (!authSession) return false;
       if (pendingSync) {
-        logMsg("有未上傳改動，先重試上傳，唔直接拉取雲端");
+        logMsg("有未上傳改動，先合併上傳，唔直接拉取雲端");
         return pushCloud();
       }
       let ok = false;
       try {
-        const r = await dbFetch("state.json");
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        const d = await r.json();
-        if (d && typeof d === "object") {
-          state.users = Array.isArray(d.users) && d.users.length ? d.users : DEFAULT_USERS.map(u => ({ ...u }));
-          state.orders = Array.isArray(d.orders) ? d.orders : [];
-          state.customerPayments = (d.customerPayments && typeof d.customerPayments === "object" && !Array.isArray(d.customerPayments)) ? d.customerPayments : {};
+        const cloud = await fetchCloudState();
+        if (cloud.data) {
+          adoptSyncedState(cloud.data);
           setSyncBadge(true, "雲端已同步");
         } else {
-          state.users = DEFAULT_USERS.map(u => ({ ...u }));
-          state.orders = [];
-          state.customerPayments = {};
+          adoptSyncedState({ users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {}, deletedOrders: {} });
           setSyncBadge(true, "雲端就緒");
         }
-        lastLoadHadPin = stripPins(state.users);
+        lastLoadHadPin = false;
         ok = true;
       } catch (e) {
         setSyncBadge(false, "離線模式");
         logMsg("雲端讀取失敗，使用本機資料");
+        saveLocal(); fillUsers(); renderAccountManager(); renderAll();
+        if (isAdminUser()) renderOneDrivePanel();
       }
-      saveLocal();
-      fillUsers();
-      renderAccountManager();
-      renderAll();
-      if (isAdminUser()) renderOneDrivePanel();
       return ok;
     }
 
@@ -1129,7 +1332,8 @@
       currentUser = null;
       clearSession();
       pendingSync = false;
-      state = { users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {} };
+      state = { users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {}, deletedOrders: {} };
+      lastSyncedState = null;
       clearCustomerView();
       try { localStorage.removeItem(LOCAL_KEY); } catch (e) {}
       closeSignModal();
@@ -2315,6 +2519,7 @@
         state.users = Array.isArray(cached.users) && cached.users.length ? cached.users : DEFAULT_USERS.map(u => ({ ...u }));
         state.orders = Array.isArray(cached.orders) ? cached.orders : [];
         state.customerPayments = (cached.customerPayments && typeof cached.customerPayments === "object" && !Array.isArray(cached.customerPayments)) ? cached.customerPayments : {};
+        state.deletedOrders = (cached.deletedOrders && typeof cached.deletedOrders === "object" && !Array.isArray(cached.deletedOrders)) ? cached.deletedOrders : {};
         stripPins(state.users);
       }
     } catch (e) {}
