@@ -53,6 +53,7 @@
         <div>
           <h2 style="margin:0;color:var(--brand);">東潤物流 司機版</h2>
           <div class="muted">請輸入帳號名同密碼</div>
+          <div class="muted" style="font-size:.82rem;margin-top:3px;">真 OneDrive 測試版 2026-12-30｜雜費實報實銷版</div>
         </div>
         <span id="loginSyncBadge" class="badge">請登入</span>
       </div>
@@ -230,6 +231,15 @@
           <div><label>司機初始密碼（最少 6 位）</label><input id="newDriverPassword" type="password" autocomplete="new-password" placeholder="設定初始密碼" /></div>
         </div>
         <button class="sec" onclick="addDriver()">新增司機</button>
+
+
+        <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
+        <h3 style="margin:0 0 6px;">OneDrive 真連接測試</h3>
+        <div class="muted" style="margin-bottom:6px;">只上載一張程式產生嘅測試相去 OneDrive「Tung Yun Logistics Test」資料夾，唔會郁真訂單相。測試包括 Microsoft 登入、建立資料夾、上載、任何人連結同 60 日到期。</div>
+        <div id="odTestStatus" class="muted" style="white-space:pre-wrap;margin:8px 0;">未連接 OneDrive。</div>
+        <button class="ok" onclick="runOneDriveRealTest()">登入 Microsoft 並上載一張測試相</button>
+        <button class="sec" onclick="deleteOneDriveRealTest()">刪除 OneDrive 測試資料夾</button>
+        <div id="odTestResult" style="margin-top:10px;word-break:break-all;"></div>
 
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
         <button class="sec" onclick="exportCsv21()">匯出 21 欄 CSV</button>
@@ -2043,5 +2053,225 @@
     renderAccountManager();
     restoreSession();
   </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
+  <script>
+    // ===== OneDrive 真連接測試（管理員專用；只處理測試資料夾）=====
+    const OD_CLIENT_ID = "a45ea2f6-c460-457a-9cc1-388afeab3006";
+    const OD_SCOPES = ["openid", "profile", "offline_access", "User.Read", "Files.ReadWrite"];
+    const OD_TEST_FOLDER = "Tung Yun Logistics Test";
+    const OD_TEST_PATH = OD_TEST_FOLDER + "/Tung Shing/2026-12/2026-12-30/DN-TEST-001/DN Photos";
+    let odMsal = null;
+    let odAccount = null;
+    let odTestFolderId = localStorage.getItem("tungyun_od_test_folder_id") || "";
+
+    function odSetStatus(text) {
+      const el = document.getElementById("odTestStatus");
+      if (el) el.textContent = text;
+    }
+    function odRedirectUri() {
+      return location.origin + location.pathname;
+    }
+    async function odInit() {
+      if (!window.msal || !window.msal.PublicClientApplication) throw new Error("Microsoft 登入元件載入失敗，請檢查網絡後再試。");
+      if (!odMsal) {
+        odMsal = new window.msal.PublicClientApplication({
+          auth: {
+            clientId: OD_CLIENT_ID,
+            authority: "https://login.microsoftonline.com/consumers",
+            redirectUri: odRedirectUri()
+          },
+          cache: { cacheLocation: "localStorage", storeAuthStateInCookie: false }
+        });
+        await odMsal.initialize();
+        const redirectResult = await odMsal.handleRedirectPromise();
+        if (redirectResult && redirectResult.account) {
+          odAccount = redirectResult.account;
+          odMsal.setActiveAccount(odAccount);
+        }
+        const accounts = odMsal.getAllAccounts();
+        if (accounts.length) {
+          odAccount = accounts[0];
+          odMsal.setActiveAccount(odAccount);
+        }
+      }
+      return odMsal;
+    }
+    async function odToken() {
+      const app = await odInit();
+      if (!odAccount) {
+        sessionStorage.setItem("tungyun_od_test_pending", "1");
+        odSetStatus("正在跳去 Microsoft 登入，登入後會自動返嚟繼續測試…");
+        await app.loginRedirect({ scopes: OD_SCOPES, prompt: "select_account" });
+        throw new Error("正在跳去 Microsoft 登入");
+      }
+      try {
+        const result = await app.acquireTokenSilent({ scopes: OD_SCOPES, account: odAccount });
+        return result.accessToken;
+      } catch (e) {
+        sessionStorage.setItem("tungyun_od_test_pending", "1");
+        odSetStatus("需要 Microsoft 授權，正在跳去授權頁，之後會自動返嚟繼續測試…");
+        await app.acquireTokenRedirect({ scopes: OD_SCOPES, account: odAccount });
+        throw new Error("正在跳去 Microsoft 授權");
+      }
+    }
+    async function odGraph(path, options = {}) {
+      const token = await odToken();
+      const res = await fetch("https://graph.microsoft.com/v1.0" + path, {
+        ...options,
+        headers: {
+          Authorization: "Bearer " + token,
+          ...(options.headers || {})
+        }
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+      if (!res.ok) {
+        const msg = data && data.error ? (data.error.code + ": " + data.error.message) : text;
+        const err = new Error("Microsoft Graph " + res.status + " " + msg);
+        err.status = res.status;
+        err.data = data;
+        throw err;
+      }
+      return data;
+    }
+    function odEncodePath(path) {
+      return path.split("/").map(encodeURIComponent).join("/");
+    }
+    async function odGetByPath(path) {
+      try {
+        return await odGraph("/me/drive/root:/" + odEncodePath(path));
+      } catch (e) {
+        if (e.status === 404) return null;
+        throw e;
+      }
+    }
+    async function odEnsureFolder(path) {
+      const existing = await odGetByPath(path);
+      if (existing) return existing;
+      const parts = path.split("/");
+      const name = parts.pop();
+      const parentPath = parts.join("/");
+      const parent = parentPath ? await odEnsureFolder(parentPath) : null;
+      const endpoint = parent ? `/me/drive/items/${encodeURIComponent(parent.id)}/children` : "/me/drive/root/children";
+      try {
+        return await odGraph(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" })
+        });
+      } catch (e) {
+        if (e.status === 409) return odGetByPath(path);
+        throw e;
+      }
+    }
+    function odTestImageBlob() {
+      return new Promise((resolve, reject) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 900; canvas.height = 560;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff7ed"; ctx.fillRect(0, 0, 900, 560);
+        ctx.fillStyle = "#92400e"; ctx.fillRect(0, 0, 900, 110);
+        ctx.fillStyle = "#ffffff"; ctx.font = "bold 44px sans-serif";
+        ctx.fillText("Tung Yun Logistics", 48, 70);
+        ctx.fillStyle = "#1f2937"; ctx.font = "bold 38px sans-serif";
+        ctx.fillText("OneDrive Test Photo", 48, 190);
+        ctx.font = "30px sans-serif";
+        ctx.fillText("DN-TEST-001", 48, 260);
+        ctx.fillText("2026-12-30", 48, 320);
+        ctx.fillText("This is only a connection test.", 48, 390);
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("產生測試相失敗")), "image/jpeg", 0.9);
+      });
+    }
+    function odExpiryDate() {
+      // 2026-12 月尾起計 60 日：2027-03-01 00:00 香港時間
+      return "2027-03-01T00:00:00+08:00";
+    }
+    async function runOneDriveRealTest() {
+      if (!currentUser || currentUser.role !== "admin") { alert("只有管理員可以做 OneDrive 測試"); return; }
+      const resultEl = document.getElementById("odTestResult");
+      resultEl.innerHTML = "";
+      try {
+        odSetStatus("正在登入 Microsoft…");
+        const me = await odGraph("/me?$select=displayName,userPrincipalName");
+        odSetStatus("已登入：" + (me.displayName || me.userPrincipalName || "Microsoft 帳戶") + "\n正在建立測試資料夾…");
+        const folder = await odEnsureFolder(OD_TEST_PATH);
+        const testRoot = await odGetByPath(OD_TEST_FOLDER);
+        if (testRoot) {
+          odTestFolderId = testRoot.id;
+          localStorage.setItem("tungyun_od_test_folder_id", odTestFolderId);
+        }
+        odSetStatus("資料夾已建立，正在上載一張測試相…");
+        const blob = await odTestImageBlob();
+        const filePath = OD_TEST_PATH + "/DN-TEST-001.jpg";
+        const uploaded = await odGraph("/me/drive/root:/" + odEncodePath(filePath) + ":/content", {
+          method: "PUT",
+          headers: { "Content-Type": "image/jpeg" },
+          body: blob
+        });
+        odSetStatus("測試相已上載，正在建立任何人可檢視／下載連結…");
+        const permission = await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}/createLink`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "view", scope: "anonymous", expirationDateTime: odExpiryDate() })
+        });
+        const link = permission && permission.link ? permission.link.webUrl : "";
+        const expiry = permission && permission.link ? permission.link.expirationDateTime : "";
+        if (!link) throw new Error("Microsoft 冇回傳分享連結");
+        odSetStatus("測試成功：登入、建立資料夾、上載相片同建立連結全部完成。");
+        resultEl.innerHTML =
+          `<div class="muted">OneDrive 路徑：${escapeHtml(OD_TEST_PATH)}/DN-TEST-001.jpg</div>` +
+          `<div class="muted">檔案 ID：${escapeHtml(uploaded.id || "")}</div>` +
+          `<div class="muted">連結到期（Microsoft 回傳）：${escapeHtml(expiry || "冇顯示")}</div>` +
+          `<p><a href="${escapeHtml(link)}" target="_blank" rel="noopener">開啟 OneDrive 測試資料夾連結</a></p>` +
+          `<div class="muted">請用未登入 Microsoft 嘅瀏覽器／私密模式開上面連結，確認任何人睇到同下載到張測試相。</div>`;
+        logMsg("OneDrive 真連接測試成功，測試相已上載並建立連結");
+      } catch (e) {
+        console.error(e);
+        odSetStatus("測試失敗：" + (e && e.message ? e.message : String(e)));
+        resultEl.innerHTML = `<div class="muted">請 cap 低呢個錯誤訊息俾布甸，唔好重複撳好多次。</div>`;
+      }
+    }
+    window.addEventListener("load", async () => {
+      try {
+        await odInit();
+        if (sessionStorage.getItem("tungyun_od_test_pending") === "1" && odAccount) {
+          sessionStorage.removeItem("tungyun_od_test_pending");
+          let tries = 0;
+          const timer = setInterval(() => {
+            tries++;
+            if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "admin") {
+              clearInterval(timer);
+              runOneDriveRealTest();
+            } else if (tries > 30) {
+              clearInterval(timer);
+              odSetStatus("Microsoft 已登入。請先登入管理員帳號，再去「管理／匯入／匯出」撳 OneDrive 測試掣。");
+            }
+          }, 500);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    });
+    async function deleteOneDriveRealTest() {
+      if (!currentUser || currentUser.role !== "admin") { alert("只有管理員可以刪除 OneDrive 測試資料夾"); return; }
+      if (!confirm("確定刪除 OneDrive 入面成個 Tung Yun Logistics Test 測試資料夾？真訂單相唔會受影響。")) return;
+      try {
+        odSetStatus("正在刪除 OneDrive 測試資料夾…");
+        const folder = await odGetByPath(OD_TEST_FOLDER);
+        if (!folder) { odSetStatus("搵唔到測試資料夾，可能已經刪除。"); return; }
+        await odGraph(`/me/drive/items/${encodeURIComponent(folder.id)}`, { method: "DELETE" });
+        localStorage.removeItem("tungyun_od_test_folder_id");
+        odTestFolderId = "";
+        document.getElementById("odTestResult").innerHTML = "";
+        odSetStatus("OneDrive 測試資料夾已刪除。");
+      } catch (e) {
+        console.error(e);
+        odSetStatus("刪除失敗：" + (e && e.message ? e.message : String(e)));
+      }
+    }
+  </script>
+
 </body>
 </html>
