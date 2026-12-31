@@ -53,7 +53,7 @@
         <div>
           <h2 style="margin:0;color:var(--brand);">東潤物流 司機版</h2>
           <div class="muted">請輸入帳號名同密碼</div>
-          <div class="muted" style="font-size:.82rem;margin-top:3px;">正式 OneDrive 版 2026-12-30 23:49 連結及CSV修正｜雜費分攤版</div>
+          <div class="muted" style="font-size:.82rem;margin-top:3px;">2027年1月1日更新｜雜費分攤版</div>
         </div>
         <span id="loginSyncBadge" class="badge">請登入</span>
       </div>
@@ -207,6 +207,11 @@
           <button class="sec" onclick="toggleAllStores(false)">清除剔選</button>
         </div>
         <div id="storeList" style="margin-top:8px;"></div>
+        <div style="border:1px dashed var(--line);border-radius:10px;padding:10px;margin-top:10px;">
+          <strong>＋新增店舖（百佳剔選）</strong>
+          <div class="row"><div><label>店名</label><input id="newParkStoreName" placeholder="例如 999-XXX 百佳 新店" /></div><div><label>地址（可選）</label><input id="newParkStoreAddress" placeholder="地址" /></div></div>
+          <button class="sec" onclick="addParkCustomStore()">新增店舖</button>
+        </div>
         <div id="storeSummary" class="muted" style="margin-top:10px;"></div>
         <button class="ok" onclick="createStoreOrders()">建立已剔選派單</button>
       </div>
@@ -394,7 +399,7 @@
       { id: "siufung", name: "兆峰", role: "driver" }
     ];
 
-    let state = { users: DEFAULT_USERS.slice(), orders: [], customerPayments: {}, deletedOrders: {} };
+    let state = { users: DEFAULT_USERS.slice(), orders: [], customerPayments: {}, deletedOrders: {}, disabledUsers: {}, customStores: { parknshop: [], nippon: [] } };
     let currentUser = null;
     let currentMode = "today";
     let signingOrderId = null;
@@ -431,6 +436,47 @@
       return (o && Array.isArray(o.expensePhotos) ? o.expensePhotos : []).map(safePhotoSrc).filter(Boolean);
     }
     function orderPhotoCount(o) { return orderDnPhotos(o).length + orderExpensePhotos(o).length; }
+
+    // ===== NIPPON ICHIBA（只喺實報版顯示；分攤版保留雲端資料但完全隔離）=====
+    const NIPPON_CUSTOMER = "NIPPON ICHIBA";
+    const NIPPON_YATA = ["GO3","YOH","VCT","NOW","WSP","NTP","MOK","HKP","APM","MTP","TWP","EPC","TPM"].map(x=>({store:`YATA(${x})`,kind:"yata"}));
+    const NIPPON_AEON = ["TWH","SK","LCK","TS","TKO","KB","MK","YT","KT","TM","KH","WP"].map(x=>({store:`Aeon (${x})`,kind:"aeon"}));
+    const NIPPON_SCATTER = [
+      ["Hagaten(5245)","1-00202"],["Nakame no teppen(15292)","1-00207"],["Uoharu(5247)","1-00210"],
+      ["Uoharu(5249)","1-00203"],["Kagura(15291)","1-00801"],["JCR(05070)","1-00210"],["15/16(16753)","1-00212"]
+    ].map(([store,prefix])=>({store,kind:"scatter",prefix}));
+    const NIPPON_STORES = [...NIPPON_YATA,...NIPPON_AEON,...NIPPON_SCATTER];
+    function isNipponCustomer(v){ return String(v||"").trim().replace(/\s+/g," ").toUpperCase()===NIPPON_CUSTOMER; }
+    function isNipponOrder(o){ return Boolean(o && (o.customerType==="nippon" || isNipponCustomer(o.customer))); }
+    function isKwokUser(u){ return Boolean(u && (u.id==="kwok" || u.name==="Kwok" || u.nipponOnly)); }
+    function visibleOrders(){ return EXPENSE_MODE==="actual" ? state.orders : state.orders.filter(o=>!isNipponOrder(o)); }
+    function visibleUsers(){ return EXPENSE_MODE==="actual" ? state.users : state.users.filter(u=>!isKwokUser(u)); }
+    function kwokDriver(){ return state.users.find(u=>isKwokUser(u)) || {id:"kwok",name:"Kwok",role:"driver",nipponOnly:true}; }
+    function expenseTotal(o){ const ex=(o&&o.expenses)||{}; return (Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(isNipponOrder(o)?(Number(ex.tc)||0):(Number(ex.other)||0)); }
+    function calcNipponRate(qty){ const n=Math.max(1,Number(qty)||1); return n<=10?150:150+(n-10)*10; }
+    function orderRate(qty,customer,manualFee){ if(manualFee!==undefined&&manualFee!==null&&manualFee!==""&&Number.isFinite(Number(manualFee))) return Math.max(0,Number(manualFee)||0); return isNipponCustomer(customer)?calcNipponRate(qty):calcRate(qty); }
+    function allNipponStores(){ return [...NIPPON_STORES, ...((state.customStores&&state.customStores.nippon)||[])]; }
+    function nipponStoreDef(store){ const norm=v=>String(v||"").toLowerCase().replace(/[^a-z0-9]/g,""); const key=norm(store); return allNipponStores().find(x=>norm(x.store)===key) || null; }
+    function nipponDnFor(store,date,suffix,useSuffix){
+      const def=nipponStoreDef(store); if(!def) return "";
+      const d=String(date||hkDateKey()).replace(/-/g,""); const yy=d.slice(2);
+      const suf=String(suffix||"").trim().replace(/^-/,"");
+      if(def.kind==="scatter") return `${def.prefix}-${d}-${useSuffix&&suf?(/^\d+$/.test(suf)?suf.padStart(2,"0"):suf):"01"}`;
+      if(!suf) return "";
+      const padded=/^\d+$/.test(suf)?suf.padStart(2,"0"):suf;
+      return def.kind==="yata" ? `02100-${d}-${padded}` : `${yy}-${padded}`;
+    }
+    function splitDn(code){
+      const s=String(code||"").trim(); const m=s.match(/^(.*-)(\d{1,3})$/);
+      return m ? {main:m[1],suffix:m[2].padStart(2,"0")} : {main:s,suffix:""};
+    }
+    function nipponPeriodForDate(date){ const day=Number(String(date||"").slice(8,10))||1; return day<=15?"1-15":"16-end"; }
+    window.__nipponTest = () => ({stores:NIPPON_STORES,yata:NIPPON_YATA,aeon:NIPPON_AEON,scatter:NIPPON_SCATTER});
+    function nipponPeriodRange(ym,period){
+      const [y,m]=String(ym).split("-").map(Number); const last=new Date(Date.UTC(y,m,0)).getUTCDate();
+      return period==="1-15" ? {startDay:1,endDay:15,lastDay:last} : {startDay:16,endDay:last,lastDay:last};
+    }
+
 
     // ===== OneDrive 相片（管理員批次上載；司機唔顯示狀態）=====
     const OD_START_DATE = "2026-12-01";
@@ -504,7 +550,7 @@
     function odDnFolder(o) {
       const customer = odCustomerFolderName(o.customer);
       const month = String(o.date || "").slice(0, 7);
-      const duplicates = state.orders.filter(x => x.id !== o.id && x.date === o.date &&
+      const duplicates = visibleOrders().filter(x => x.id !== o.id && x.date === o.date &&
         odCustomerFolderName(x.customer) === customer && String(x.code || "") === String(o.code || ""));
       const code = odSafeFolderPart(o.code, "DN") + (duplicates.length ? "-" + String(o.id).replace(/[^a-z0-9]/gi, "").slice(-6) : "");
       return `${OD_ROOT_FOLDER}/${customer}/${month}/${o.date}/${code}/DN Photos`;
@@ -514,7 +560,7 @@
       const customer = odCustomerFolderName(group.customer || first.customer);
       const month = String(group.date || first.date || "").slice(0, 7);
       const codes = group.orders.map(o => odSafeFolderPart(o.code, "DN")).join("+");
-      const same = groupedOrders(state.orders).filter(g => g.key !== group.key && g.date === group.date &&
+      const same = groupedOrders(visibleOrders()).filter(g => g.key !== group.key && g.date === group.date &&
         odCustomerFolderName(g.customer) === customer && g.orders.map(o => String(o.code || "")).join("+") === group.orders.map(o => String(o.code || "")).join("+"));
       const suffix = same.length ? "-" + String(first.id).replace(/[^a-z0-9]/gi, "").slice(-6) : "";
       return `${OD_ROOT_FOLDER}/${customer}/${month}/${group.date}/${codes}${suffix}/Expense Photos`;
@@ -546,13 +592,13 @@
       const sel = document.getElementById(selectId);
       if (!sel) return;
       const prev = preserve ? sel.value : "";
-      const names = [...new Set(state.orders.filter(o => String(o.date || "") >= OD_START_DATE)
+      const names = [...new Set(visibleOrders().filter(o => String(o.date || "") >= OD_START_DATE)
         .map(o => String(o.customer || "").trim() || "未填客人"))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
       sel.innerHTML = `<option value="">全部客人</option>` + names.map(n => `<option value="${escapeAttr(n)}">${escapeHtml(n)}</option>`).join("");
       if (prev && names.includes(prev)) sel.value = prev;
     }
     function odEligibleOrders() {
-      return state.orders.filter(o => String(o.date || "") >= OD_START_DATE);
+      return visibleOrders().filter(o => String(o.date || "") >= OD_START_DATE);
     }
     function odSelectedOrders() {
       const start = document.getElementById("odStartDate")?.value || OD_START_DATE;
@@ -689,42 +735,57 @@
       return n <= 10 ? 220 : 220 + (n - 10) * 10;
     }
     function normKeyPart(v) { return String(v || "").trim().replace(/\s+/g, " ").toLowerCase(); }
+    // 分店名開頭有編號-代號（例如256-HFCS）就以代號認舖：後面寫「百佳」定「百佳 杏花新城」都係同一間，照合併。
+    // 冇代號先用完整分店名，避免唔同舖名亂合併。
+    function storeGroupIdentity(o) {
+      const store = normKeyPart(o.store);
+      const m = store.match(/^(\d+-[a-z0-9]+)(?=$|[\s\u3400-\u9fff])/);
+      return m ? "code:" + m[1] : "store:" + store;
+    }
     // 同日、同舖、同司機、同客人嘅多張單視為一轉：箱數相加，司機運費同客人 Delivery fee 各計一次。
     // 唔同司機即係唔同轉、唔同客人要分開出月結，所以唔合併；冇日期／冇分店嘅單逐張計，唔亂合併。
     function orderGroupKey(o) {
-      if (!o.date || !normKeyPart(o.store)) return "single|" + o.id;
-      return [o.date, normKeyPart(o.store), o.driverId || "", normKeyPart(o.customer)].join("|");
+      if (!o.date || !normKeyPart(o.store) || o.special || (o.manualFee!==undefined&&o.manualFee!==null&&o.manualFee!=="")) return "single|" + o.id;
+      return [o.date, storeGroupIdentity(o), o.driverId || "", normKeyPart(o.customer)].join("|");
     }
     function groupedOrders(orders) {
       const map = new Map();
       (orders || []).forEach(o => {
         const key = orderGroupKey(o);
         if (!map.has(key)) map.set(key, { key, date: o.date || "", store: o.store || "", customer: String(o.customer || "").trim(), driverId: o.driverId || "", orders: [] });
-        map.get(key).orders.push(o);
+        const grp = map.get(key);
+        // 同一分店代號有長短寫法時，月結顯示較完整嗰個名（例如「256-HFCS 百佳 杏花新城」）。
+        if (String(o.store || "").trim().length > String(grp.store || "").trim().length) grp.store = o.store;
+        grp.orders.push(o);
       });
       return [...map.values()].map(g => {
         g.orders.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.code || "").localeCompare(String(b.code || "")) || String(a.id).localeCompare(String(b.id)));
         g.count = g.orders.length;
         g.signed = g.orders.filter(o => o.status === "signed").length;
         g.qty = g.orders.reduce((s, o) => s + (Number(o.qty) || 0), 0);
-        g.driverFee = calcRate(g.qty);
-        g.base = 220;
-        g.over = Math.max(0, g.qty - 10) * 10;
-        g.customerFee = calcCustomerRate(g.qty);
-        g.surcharge = g.orders.reduce((s, o) => s + (Number(o.surcharge) || 0), 0);
+        g.isNippon = isNipponOrder(g.orders[0]);
+        const manual = g.orders.find(o=>o.manualFee!==undefined&&o.manualFee!==null&&o.manualFee!=="");
+        g.manualFee = manual ? Math.max(0,Number(manual.manualFee)||0) : null;
+        g.chargeLabel = manual && manual.chargeLabel ? String(manual.chargeLabel) : "";
+        g.driverFee = g.manualFee!==null ? g.manualFee : (g.isNippon ? calcNipponRate(g.qty) : calcRate(g.qty));
+        g.base = g.manualFee!==null ? g.manualFee : (g.isNippon ? 150 : 220);
+        g.over = g.manualFee!==null ? 0 : Math.max(0, g.qty - 10) * 10;
+        g.customerFee = g.manualFee!==null ? g.manualFee : (g.isNippon ? calcNipponRate(g.qty) : calcCustomerRate(g.qty));
+        g.surcharge = g.isNippon ? 0 : g.orders.reduce((s, o) => s + (Number(o.surcharge) || 0), 0);
         g.tunnel = g.orders.reduce((s, o) => s + (Number((o.expenses || {}).tunnel) || 0), 0);
         g.parking = g.orders.reduce((s, o) => s + (Number((o.expenses || {}).parking) || 0), 0);
         g.other = g.orders.reduce((s, o) => s + (Number((o.expenses || {}).other) || 0), 0);
-        g.misc = g.tunnel + g.parking + g.other;
+        g.tc = g.orders.reduce((s, o) => s + (Number((o.expenses || {}).tc) || 0), 0);
+        g.misc = g.isNippon ? g.tunnel + g.parking + g.tc : g.tunnel + g.parking + g.other;
         g.customerMisc = EXPENSE_MODE === "actual" ? g.misc : 0;
-        g.total = g.customerFee + g.customerMisc + g.surcharge; // 分攤版雜費唔收客人；實報版隧道／泊車／其他全數收客人
+        g.total = g.customerFee + g.customerMisc + g.surcharge; // NIPPON：Delivery+Tunnel+Car park+T/C；東成分攤版雜費唔收客人
         g.primaryId = g.orders[0].id;
         return g;
       }).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.store).localeCompare(String(b.store), "zh-Hant") || String(a.customer).localeCompare(String(b.customer), "zh-Hant"));
     }
     function orderFeeInfoMap(orders) {
       const map = new Map();
-      groupedOrders(orders || state.orders).forEach(g => g.orders.forEach(o => {
+      groupedOrders(orders || visibleOrders()).forEach(g => g.orders.forEach(o => {
         const isPrimary = o.id === g.primaryId;
         map.set(o.id, { group: g, isPrimary, driverFee: isPrimary ? g.driverFee : 0 });
       }));
@@ -734,13 +795,16 @@
 
     function previewCalc() {
       const qty = Math.max(1, Number(document.getElementById("oQty")?.value) || 1);
+      const customer = document.getElementById("oCustomer")?.value || "";
+      const nippon = EXPENSE_MODE==="actual" && isNipponCustomer(customer);
       const t = Math.max(0, Number(document.getElementById("oTunnel")?.value) || 0);
       const p = Math.max(0, Number(document.getElementById("oParking")?.value) || 0);
-      const o = Math.max(0, Number(document.getElementById("oOther")?.value) || 0);
-      const sur = Math.max(0, Number(document.getElementById("oSurcharge")?.value) || 0);
-      const rate = calcRate(qty);
+      const o = nippon ? Math.max(0, Number(document.getElementById("oTc")?.value) || 0) : Math.max(0, Number(document.getElementById("oOther")?.value) || 0);
+      const sur = nippon ? 0 : Math.max(0, Number(document.getElementById("oSurcharge")?.value) || 0);
+      const manualRaw = document.getElementById("oManualFee")?.value;
+      const rate = orderRate(qty,customer,manualRaw===""?null:manualRaw);
       const el = document.getElementById("calcPreview");
-      if (el) el.textContent = `MOQ $200（包 10 件/紮）→ 預計運費 $${rate} + 雜費 $${t + p + o} + 附加費 $${sur} = $${rate + t + p + o + sur}`;
+      if (el) el.textContent = nippon ? `NIPPON ICHIBA $150（包 10 件）→ 預計運費 $${rate} + Tunnel/Car park/T/C $${t + p + o} = $${rate + t + p + o}` : `MOQ $200（包 10 件/紮）→ 預計運費 $${rate} + 雜費 $${t + p + o} + 附加費 $${sur} = $${rate + t + p + o + sur}`;
     }
 
     function stripPins(users) {
@@ -864,9 +928,17 @@
         users: Array.isArray(src.users) && src.users.length ? cloneJson(src.users) : DEFAULT_USERS.map(u => ({ ...u })),
         orders: Array.isArray(src.orders) ? cloneJson(src.orders) : [],
         customerPayments: (src.customerPayments && typeof src.customerPayments === "object" && !Array.isArray(src.customerPayments)) ? cloneJson(src.customerPayments) : {},
-        deletedOrders: (src.deletedOrders && typeof src.deletedOrders === "object" && !Array.isArray(src.deletedOrders)) ? cloneJson(src.deletedOrders) : {}
+        deletedOrders: (src.deletedOrders && typeof src.deletedOrders === "object" && !Array.isArray(src.deletedOrders)) ? cloneJson(src.deletedOrders) : {},
+        disabledUsers: (src.disabledUsers && typeof src.disabledUsers === "object" && !Array.isArray(src.disabledUsers)) ? cloneJson(src.disabledUsers) : {},
+        customStores: {
+          parknshop: Array.isArray(src.customStores?.parknshop) ? cloneJson(src.customStores.parknshop) : [],
+          nippon: Array.isArray(src.customStores?.nippon) ? cloneJson(src.customStores.nippon) : []
+        }
       };
       stripPins(out.users);
+      if (EXPENSE_MODE === "actual" && !out.disabledUsers.kwok && !out.users.some(u=>isKwokUser(u))) {
+        out.users.push({ id:"kwok", name:"Kwok", role:"driver", nipponOnly:true });
+      }
       return out;
     }
     function mergePhotoList(base, local, cloud) {
@@ -927,7 +999,7 @@
       out.photos = out.dnPhotos.slice();
       out.expensePhotos = mergePhotoList(base.expensePhotos, local.expensePhotos, cloud.expensePhotos);
       out.expenses = { ...(cloud.expenses || {}) };
-      ["tunnel", "parking", "other"].forEach(k => {
+      ["tunnel", "parking", "other", "tc"].forEach(k => {
         if (!sameJson((local.expenses || {})[k], (base.expenses || {})[k])) out.expenses[k] = (local.expenses || {})[k] || 0;
       });
       out.oneDrive = mergeOneDriveMeta(base.oneDrive, local.oneDrive, cloud.oneDrive);
@@ -1000,6 +1072,11 @@
         users: users.length ? users : cloud.users,
         orders,
         customerPayments: mergeKeyed(base ? base.customerPayments : {}, local.customerPayments, cloud.customerPayments),
+        disabledUsers: mergeKeyed(base ? base.disabledUsers : {}, local.disabledUsers, cloud.disabledUsers),
+        customStores: {
+          parknshop: mergeRecords(base ? base.customStores.parknshop : [], local.customStores.parknshop, cloud.customStores.parknshop, (b,l,c)=>cloneJson(l)),
+          nippon: mergeRecords(base ? base.customStores.nippon : [], local.customStores.nippon, cloud.customStores.nippon, (b,l,c)=>cloneJson(l))
+        },
         deletedOrders
       };
     }
@@ -1098,7 +1175,7 @@
           adoptSyncedState(cloud.data);
           setSyncBadge(true, "雲端已同步");
         } else {
-          adoptSyncedState({ users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {}, deletedOrders: {} });
+          adoptSyncedState({ users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {}, deletedOrders: {}, disabledUsers: {}, customStores: { parknshop: [], nippon: [] } });
           setSyncBadge(true, "雲端就緒");
         }
         lastLoadHadPin = false;
@@ -1122,13 +1199,13 @@
     function fillUsers() {
       const list = document.getElementById("loginUserList");
       if (list) {
-        const names = [...new Set([...DEFAULT_USERS.map(u => u.name), ...state.users.map(u => u.name)])];
+        const names = [...new Set([...DEFAULT_USERS.map(u => u.name), ...visibleUsers().map(u => u.name)])];
         list.innerHTML = names.map(n => `<option value="${escapeAttr(n)}"></option>`).join("");
       }
       const drvSel = document.getElementById("oDriver");
       if (drvSel) {
         const prevDrv = drvSel.value;
-        const drivers = state.users.filter(u => u.role === "driver");
+        const drivers = visibleUsers().filter(u => u.role === "driver");
         drvSel.innerHTML = drivers.map(u => `<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}</option>`).join("");
         if (prevDrv && drivers.some(u => u.id === prevDrv)) drvSel.value = prevDrv;
       }
@@ -1137,8 +1214,8 @@
     function renderAccountManager() {
       const box = document.getElementById("accountManageList");
       if (!box) return;
-      box.innerHTML = state.users.map(u => {
-        const delBtn = u.role === "driver"
+      box.innerHTML = visibleUsers().map(u => {
+        const delBtn = u.role === "driver" && !(isKwokUser(u) && !u.authUid)
           ? `<button type="button" class="err sm" onclick="removeDriver('${escapeAttr(u.id)}')">移除</button>`
           : "";
         return `
@@ -1158,7 +1235,8 @@
         alert("請輸入司機姓名及最少 6 位初始密碼");
         return;
       }
-      if (state.users.some(u => u.name === name)) { alert("已有同名帳號，請用唔同名稱（匯入靠司機名配對）"); return; }
+      const existingSeed = state.users.find(u => u.name === name && isKwokUser(u) && !u.authUid);
+      if (state.users.some(u => u.name === name) && !existingSeed) { alert("已有同名帳號，請用唔同名稱（匯入靠司機名配對）"); return; }
       let uid;
       try {
         const d = await authRequest("signUp", { email: emailForName(name), password, returnSecureToken: true });
@@ -1179,7 +1257,7 @@
       } catch (e) {
         logMsg(`新增司機 ${name} 白名單寫入失敗，鎖 Rules 前要補返`);
       }
-      state.users.push({ id: uid, name, role: "driver", authUid: uid });
+      if (existingSeed) { existingSeed.authUid = uid; existingSeed.nipponOnly = true; if (state.disabledUsers) delete state.disabledUsers.kwok; } else state.users.push({ id: uid, name, role: "driver", authUid: uid });
       document.getElementById("newDriverName").value = "";
       document.getElementById("newDriverPassword").value = "";
       fillUsers();
@@ -1191,7 +1269,7 @@
 
     async function removeDriver(id) {
       if (!currentUser || currentUser.role !== "admin") return;
-      const target = state.users.find(u => u.id === id && u.role === "driver");
+      const target = visibleUsers().find(u => u.id === id && u.role === "driver");
       if (!target) return;
       const assigned = state.orders.filter(o => o.driverId === id).length;
       if (!confirm(`確定移除司機「${target.name}」？${assigned ? `佢名下仲有 ${assigned} 張單，移除後嗰啲單會顯示司機ID。` : ""}移除後佢將登入唔到。`)) return;
@@ -1202,6 +1280,7 @@
           logMsg(`移除司機 ${target.name} 白名單刪除失敗，鎖 Rules 後要喺 Console 補刪`);
         }
       }
+      if (isKwokUser(target)) { if (!state.disabledUsers) state.disabledUsers={}; state.disabledUsers.kwok = new Date().toISOString(); }
       state.users = state.users.filter(u => u.id !== id);
       fillUsers();
       renderAccountManager();
@@ -1257,7 +1336,7 @@
     async function enterApp(name) {
       await pullCloud();
       const u = state.users.find(x => x.name === name);
-      if (!u) {
+      if (!u || (EXPENSE_MODE!=="actual" && isKwokUser(u)) || (isKwokUser(u) && state.disabledUsers && state.disabledUsers.kwok)) {
         clearSession();
         currentUser = null;
         setSyncBadge(false, "請登入");
@@ -1332,7 +1411,7 @@
       currentUser = null;
       clearSession();
       pendingSync = false;
-      state = { users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {}, deletedOrders: {} };
+      state = { users: DEFAULT_USERS.map(u => ({ ...u })), orders: [], customerPayments: {}, deletedOrders: {}, disabledUsers: {}, customStores: { parknshop: [], nippon: [] } };
       lastSyncedState = null;
       clearCustomerView();
       try { localStorage.removeItem(LOCAL_KEY); } catch (e) {}
@@ -1395,30 +1474,39 @@
 
     function createOrder() {
       if (!currentUser || currentUser.role !== "admin") return;
-      const code = document.getElementById("oCode").value.trim() || ("TY-" + Date.now().toString().slice(-4));
       const date = document.getElementById("oDate").value || hkDateKey();
       const store = document.getElementById("oStore").value.trim() || "未填分店";
-      const customer = document.getElementById("oCustomer")?.value.trim() || "";
-      const driverId = document.getElementById("oDriver").value || "";
+      let customer = document.getElementById("oCustomer")?.value.trim() || "";
+      if (EXPENSE_MODE!=="actual" && isNipponCustomer(customer)) { alert("NIPPON ICHIBA 只可以喺實報實銷版開單"); return; }
+      const nippon = EXPENSE_MODE==="actual" && isNipponCustomer(customer);
+      if (nippon) customer = NIPPON_CUSTOMER;
+      if (!nippon && isKwokUser(visibleUsers().find(u=>u.id===document.getElementById("oDriver").value))) { alert("Kwok 只接 NIPPON ICHIBA 單"); return; }
+      const autoDn = nippon ? nipponDnFor(store,date,document.getElementById("oDnSuffix")?.value||"") : "";
+      const code = document.getElementById("oCode").value.trim() || autoDn || ("TY-" + Date.now().toString().slice(-4));
+      const driverId = nippon ? kwokDriver().id : (document.getElementById("oDriver").value || "");
       const qty = Math.max(1, Number(document.getElementById("oQty").value) || 1);
+      const manualRaw = document.getElementById("oManualFee")?.value;
+      const manualFee = nippon && manualRaw!=="" && manualRaw!==undefined ? Math.max(0,Number(manualRaw)||0) : null;
+      const chargeLabel = nippon ? (document.getElementById("oChargeLabel")?.value.trim()||"") : "";
       const expenses = {
         tunnel: Math.max(0, Number(document.getElementById("oTunnel").value) || 0),
         parking: Math.max(0, Number(document.getElementById("oParking").value) || 0),
-        other: Math.max(0, Number(document.getElementById("oOther").value) || 0)
+        other: nippon ? 0 : Math.max(0, Number(document.getElementById("oOther").value) || 0),
+        tc: nippon ? Math.max(0, Number(document.getElementById("oTc")?.value) || 0) : 0
       };
       if (state.orders.some(o => o.code === code)) {
         alert(`單號「${code}」已存在，唔重複建立`);
         return;
       }
-      if (!state.users.some(u => u.id === driverId && u.role === "driver")) {
+      if (!nippon && !visibleUsers().some(u => u.id === driverId && u.role === "driver")) {
         alert("請先新增司機，先可以派單");
         return;
       }
-      const amount = calcRate(qty);
+      const amount = orderRate(qty,customer,manualFee);
 
       state.orders.unshift({
         id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-        code, date, store, customer, driverId, qty, amount, expenses, surcharge: Math.max(0, Number(document.getElementById("oSurcharge").value) || 0),
+        code, date, store, customer, customerType: nippon ? "nippon" : "", driverId, qty, amount, expenses, manualFee, chargeLabel, special: Boolean(nippon && (manualFee!==null || chargeLabel)), surcharge: nippon ? 0 : Math.max(0, Number(document.getElementById("oSurcharge").value) || 0),
         photos: [], dnPhotos: [], expensePhotos: [], oneDrive: odEmptyMeta(),
         status: "pending",
         signedBy: "",
@@ -1430,14 +1518,14 @@
       document.getElementById("oStore").value = "";
       pushCloud();
       switchMode("today");
-      const newGrp = groupedOrders(state.orders).find(g => g.orders.some(x => x.code === code)); logMsg(`已建立訂單 ${code}（${newGrp && newGrp.count > 1 ? "同日同舖共" + newGrp.qty + "件，運費合併計一次 $" + newGrp.driverFee : "運費 $" + amount}）`);
+      const newGrp = groupedOrders(visibleOrders()).find(g => g.orders.some(x => x.code === code)); logMsg(`已建立訂單 ${code}（${newGrp && newGrp.count > 1 ? "同日同舖共" + newGrp.qty + "件，運費合併計一次 $" + newGrp.driverFee : "運費 $" + amount}）`);
     }
 
 
     let editingOrderId = null;
     function openEditModal(orderId){
       if(!currentUser||currentUser.role!=="admin") return;
-      const o=state.orders.find(x=>x.id===orderId); if(!o) return;
+      const o=visibleOrders().find(x=>x.id===orderId); if(!o) return;
       editingOrderId=orderId;
       const ex=o.expenses||{};
       document.getElementById("eCode").value=o.code||"";
@@ -1450,28 +1538,36 @@
       document.getElementById("eTunnel").value=ex.tunnel||0;
       document.getElementById("eParking").value=ex.parking||0;
       document.getElementById("eOther").value=ex.other||0;
+      const eTc=document.getElementById("eTc"); if(eTc)eTc.value=ex.tc||0;
+      const eManual=document.getElementById("eManualFee"); if(eManual)eManual.value=(o.manualFee===null||o.manualFee===undefined?"":o.manualFee);
+      const eCharge=document.getElementById("eChargeLabel"); if(eCharge)eCharge.value=o.chargeLabel||"";
       const sel=document.getElementById("eDriver");
-      sel.innerHTML=state.users.filter(u=>u.role==="driver").map(u=>`<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}</option>`).join("");
+      sel.innerHTML=visibleUsers().filter(u=>u.role==="driver").map(u=>`<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}</option>`).join("");
       sel.value=o.driverId;
       document.getElementById("editModal").classList.remove("hidden");
     }
     function closeEditModal(){ document.getElementById("editModal").classList.add("hidden"); editingOrderId=null; }
     async function saveEditOrder(){
       if(!currentUser||currentUser.role!=="admin") return;
-      const o=state.orders.find(x=>x.id===editingOrderId); if(!o) return;
+      const o=visibleOrders().find(x=>x.id===editingOrderId); if(!o) return;
       const code=document.getElementById("eCode").value.trim();
       if(!code){ alert("單號唔可以空白"); return; }
       if(state.orders.some(x=>x.id!==o.id&&x.code===code)){ alert(`單號「${code}」已被另一張單用緊`); return; }
       o.code=code;
       o.date=document.getElementById("eDate").value||o.date;
       o.store=document.getElementById("eStore").value.trim()||o.store;
-      o.customer=document.getElementById("eCustomer").value.trim();
+      const editedCustomer=document.getElementById("eCustomer").value.trim(); if(EXPENSE_MODE!=="actual"&&isNipponCustomer(editedCustomer)){alert("NIPPON ICHIBA 只可以喺實報實銷版處理");return;} o.customer=isNipponCustomer(editedCustomer)?NIPPON_CUSTOMER:editedCustomer; if(isNipponCustomer(editedCustomer))o.customerType="nippon";
       o.address=document.getElementById("eAddress").value.trim();
       o.qty=Math.max(1,Number(document.getElementById("eQty").value)||1);
-      o.amount=calcRate(o.qty);
-      o.driverId=document.getElementById("eDriver").value||o.driverId;
-      o.surcharge=Math.max(0,Number(document.getElementById("eSurcharge").value)||0);
-      o.expenses={tunnel:Math.max(0,Number(document.getElementById("eTunnel").value)||0),parking:Math.max(0,Number(document.getElementById("eParking").value)||0),other:Math.max(0,Number(document.getElementById("eOther").value)||0)};
+      const nippon=isNipponOrder(o);
+      const manualRaw=document.getElementById("eManualFee")?.value;
+      o.manualFee=nippon&&manualRaw!==""&&manualRaw!==undefined?Math.max(0,Number(manualRaw)||0):null;
+      o.chargeLabel=nippon?(document.getElementById("eChargeLabel")?.value.trim()||""):"";
+      o.special=Boolean(nippon&&(o.manualFee!==null||o.chargeLabel));
+      o.amount=orderRate(o.qty,o.customer,o.manualFee);
+      o.driverId=nippon?kwokDriver().id:(document.getElementById("eDriver").value||o.driverId);
+      o.surcharge=nippon?0:Math.max(0,Number(document.getElementById("eSurcharge").value)||0);
+      o.expenses={tunnel:Math.max(0,Number(document.getElementById("eTunnel").value)||0),parking:Math.max(0,Number(document.getElementById("eParking").value)||0),other:nippon?0:Math.max(0,Number(document.getElementById("eOther").value)||0),tc:nippon?Math.max(0,Number(document.getElementById("eTc")?.value)||0):(Number((o.expenses||{}).tc)||0)};
       closeEditModal(); renderAll(); renderMonth();
       const ok=await pushCloud();
       logMsg(`已修改訂單 ${o.code}`);
@@ -1480,7 +1576,7 @@
     let deletingOrderId = null;
     function deleteOrder(orderId){
       if(!currentUser||currentUser.role!=="admin") return;
-      const o=state.orders.find(x=>x.id===orderId); if(!o) return;
+      const o=visibleOrders().find(x=>x.id===orderId); if(!o) return;
       deletingOrderId=orderId;
       document.getElementById("deleteMeta").textContent=`確定刪除訂單「${o.code} · ${o.store}」？`+(o.status==="signed"?"呢張單已簽收，刪除後簽收紀錄同相片會一齊冇晒。":"")+"刪除後唔可以復原。";
       document.getElementById("deleteModal").classList.remove("hidden");
@@ -1488,7 +1584,7 @@
     function closeDeleteModal(){ document.getElementById("deleteModal").classList.add("hidden"); deletingOrderId=null; }
     async function confirmDeleteOrder(){
       if(!currentUser||currentUser.role!=="admin"||!deletingOrderId) return;
-      const o=state.orders.find(x=>x.id===deletingOrderId); if(!o){ closeDeleteModal(); return; }
+      const o=visibleOrders().find(x=>x.id===deletingOrderId); if(!o){ closeDeleteModal(); return; }
       state.orders=state.orders.filter(x=>x.id!==deletingOrderId);
       closeDeleteModal();
       renderAll(); renderMonth();
@@ -1497,7 +1593,7 @@
       if(!ok) alert("已刪除並存喺本機，但未同步到雲端。恢復網絡後撳「立即同步」。");
     }
     function openSignModal(orderId) {
-      const o = state.orders.find(x => x.id === orderId);
+      const o = visibleOrders().find(x => x.id === orderId);
       if (!o) return;
       if (!canSign(o)) { alert("你只可以簽收派畀自己嘅單"); return; }
       signingOrderId = orderId;
@@ -1511,6 +1607,10 @@
       document.getElementById("sTunnel").value = ex.tunnel || 0;
       document.getElementById("sParking").value = ex.parking || 0;
       document.getElementById("sOther").value = ex.other || 0;
+      const sTc=document.getElementById("sTc"); if(sTc)sTc.value=ex.tc||0;
+      const sOtherWrap=document.getElementById("sOtherWrap"); if(sOtherWrap)sOtherWrap.classList.toggle("hidden",isNipponOrder(o));
+      const sTcWrap=document.getElementById("sTcWrap"); if(sTcWrap)sTcWrap.classList.toggle("hidden",!isNipponOrder(o));
+      const sSurWrap=document.getElementById("sSurchargeWrap"); if(sSurWrap)sSurWrap.classList.toggle("hidden",isNipponOrder(o));
       const sSur=document.getElementById("sSurcharge"); sSur.value=o.surcharge||0; sSur.disabled=currentUser.role!=="admin";
       const dnArchived = odTypeState(o, "dn").archived.length;
       const expenseArchived = odTypeState(o, "expense").archived.length;
@@ -1572,7 +1672,7 @@
       const files = Array.from(ev.target.files || []);
       let skipped = 0;
       for (const f of files) {
-        const signingOrder = state.orders.find(x => x.id === signingOrderId);
+        const signingOrder = visibleOrders().find(x => x.id === signingOrderId);
         const archivedCount = signingOrder ? odTypeState(signingOrder, isExpense ? "expense" : "dn").archived.length : 0;
         if (archivedCount + target.length >= 4) { skipped++; continue; }
         if (!/^image\//.test(f.type) || f.size > 15 * 1024 * 1024) { skipped++; continue; }
@@ -1614,16 +1714,17 @@
     }
 
     async function submitSign() {
-      const o = state.orders.find(x => x.id === signingOrderId);
+      const o = visibleOrders().find(x => x.id === signingOrderId);
       if (!o) return;
       if (!canSign(o)) { alert("你只可以簽收派畀自己嘅單"); return; }
       const signedBy = document.getElementById("signBy").value.trim() || (currentUser ? currentUser.name : "已簽收");
       o.expenses = {
         tunnel: Math.max(0, Number(document.getElementById("sTunnel").value) || 0),
         parking: Math.max(0, Number(document.getElementById("sParking").value) || 0),
-        other: Math.max(0, Number(document.getElementById("sOther").value) || 0)
+        other: isNipponOrder(o) ? 0 : Math.max(0, Number(document.getElementById("sOther").value) || 0),
+        tc: isNipponOrder(o) ? Math.max(0, Number(document.getElementById("sTc")?.value) || 0) : (Number((o.expenses||{}).tc)||0)
       };
-      if (currentUser.role==="admin") o.surcharge=Math.max(0, Number(document.getElementById("sSurcharge").value) || 0);
+      if (currentUser.role==="admin" && !isNipponOrder(o)) o.surcharge=Math.max(0, Number(document.getElementById("sSurcharge").value) || 0);
       o.dnPhotos = draftDnPhotos.slice();
       o.expensePhotos = draftExpensePhotos.slice();
       o.photos = draftDnPhotos.slice(); // 保留舊欄位，舊版仍可顯示 DN 相
@@ -1640,48 +1741,73 @@
 
 
     const STORES = [["256-HFCS 百佳 杏花新城", "柴灣盛泰道100號杏花新城西翼二樓217-230號舖", 10], ["287-LKW2 百佳 鯉景灣", "筲箕灣太安街25號鯉景灣地下B-13號舖", 10], ["41-AC 百佳 香港仔中心", "香港仔南寧街13-23號AC1地下1及9號舖", 10], ["261-DBS 百佳 愉景灣", "大嶼山愉景灣海澄湖畔路海澄廣場C座G25號舖", 10], ["696-CGS 百佳 東薈城", "大嶼山東涌達東路20號東薈城B1-B10號舖", 10], ["24-HV 百佳 跑馬地", "跑馬地山村道32-40號泰豐大廈地下全層", 10], ["133-BR 百佳 般咸道", "西環般咸道37-47號景輝大廈地下", 10], ["264-CBP 百佳 數碼港", "香港數碼港道100號數碼港商場3樓306號舖", 10], ["145-FSC 百佳 暉景閣", "香港半山羅便臣道80號暉景閣地下1-2號舖", 10], ["274-GR 百佳 花園道", "香港中環花園道51號科達中心地庫出入口及1樓", 10], ["270-SMS 百佳 赤柱大街", "香港赤柱赤柱大街80號地下A1,A2及B號舖及閣樓部份", 10], ["122-CLSC 百佳 晴朗商場", "九龍啟德晴朗商場地下B101號舖", 10], ["451-FTE 百佳 鳳德邨", "九龍黃大仙鳳德商場2樓215號舖", 10], ["497-KTG 百佳 啟德花園", "九龍黃大仙啟德花園二期地下13, 15及28號舖", 10], ["492-LFP2 百佳 樂富廣場", "九龍橫頭磡聯合道198號樂富廣場UG1樓UG108-U112號舖", 10], ["474-LP 百佳 麗港城商場", "九龍藍田茶果嶺道88號麗港城第一期商場地下", 10], ["413-SP2 百佳 匯景廣場", "九龍藍田匯景道8號匯景廣場4樓401號舖", 10], ["438-TWS2 百佳 慈雲山中心", "九龍慈雲山毓華街23號慈雲山中心5樓528-535號舖", 10], ["476-FW 百佳 又一城", "九龍九龍塘達之路80號又一城UG層UG5號舖", 10], ["685-MOS2 百佳 馬鞍山廣場", "新界沙田馬鞍山西沙路608號馬鞍山廣場3樓345-346及354-363號舖", 10], ["617-OPM 百佳 海之戀商場", "新界荃灣大河道100號海之戀商場3樓3011號舖", 10], ["466-WPG3 百佳 黃埔花園", "九龍紅磡黃埔花園第十二期家居庭地庫B2號舖", 10], ["453-MTS 百佳 都會駅", "新界將軍澳景嶺路8號都會駅2樓L2-S01及046-047號舖", 10], ["480-STP 百佳 尚德廣場", "新界將軍澳唐明街2號尚德商場2樓209號舖", 10], ["467-CYE 百佳 彩雲邨", "九龍牛頭角彩雲邨彩雲商場UG03號舖", 10], ["427-OTE 百佳 安達邨", "新界秀茂坪安達商場2樓", 10], ["112-TWE2 百佳 太和廣場", "新界大埔太和路12號太和廣場3樓301號舖", 10], ["670-WWAH 百佳 偉華中心", "新界沙田正街11-17號偉華中心商場2樓6-7號舖", 10], ["687-FLS 百佳 粉嶺名都商場", "新界粉嶺粉嶺車站路18號粉嶺名都地下11-15號舖", 10], ["74-HLY 百佳 康樂園", "新界大埔康樂園市中心C座地下及1樓", 10], ["208-SVLC2 百佳 形點 II", "新界元朗朗日路8號形點II 2樓A233號舖", 10], ["678-TPCS 百佳 大埔超級城", "新界大埔安邦路4號大埔超級城E區612-670號舖", 10], ["681-KG 百佳 天水圍 +WOO", "新界天水圍天恩路12-18號+WOO嘉湖1期2樓220號舖", 10], ["486-HHS 百佳 紅磡", "九龍紅磡黃埔花園第3期地下26號舖", 10], ["478-JP 百佳 欣榮商場", "九龍土瓜灣馬頭角道33號欣榮花園地下27號舖", 10], ["103-KF 百佳 葵芳", "新界葵芳興芳路2-10號好爵中心地下16-37號", 10], ["31-COS 百佳 置富第一城·樂薈", "新界沙田銀城街2號置富第一城·樂薈地下7B, 46-80號", 10], ["699-CFES 百佳 長發邨", "新界青衣擔杆山路6號長發邨長發廣場3樓320號舖", 10]];
-    let storeSelection = {}; // index -> {qty, driverId}
-    function storeDrivers(){ return state.users.filter(u=>u.role==="driver"); }
+function allParkStores(){ return [...STORES, ...(((state.customStores&&state.customStores.parknshop)||[]).map(x=>[x.name,x.address||"",10,x.id]))]; }
+    let storeSelection = {}; // index -> {qty, driverId, surcharge, code, extras:[{qty,code,surcharge}]}
+    function storeDrivers(){ return visibleUsers().filter(u=>u.role==="driver" && !isKwokUser(u)); }
+    function addParkCustomStore(){
+      if(!currentUser||currentUser.role!=="admin")return;
+      const name=document.getElementById("newParkStoreName")?.value.trim()||"";
+      const address=document.getElementById("newParkStoreAddress")?.value.trim()||"";
+      if(!name){alert("請填新店名");return;}
+      if(allParkStores().some(x=>x[0].trim().toLowerCase()===name.toLowerCase())){alert("店舖已存在："+name);return;}
+      if(!state.customStores)state.customStores={parknshop:[],nippon:[]};
+      state.customStores.parknshop.push({id:"park_"+Date.now()+"_"+Math.random().toString(36).slice(2,6),name,address,createdAt:new Date().toISOString()});
+      document.getElementById("newParkStoreName").value="";document.getElementById("newParkStoreAddress").value="";
+      pushCloud();renderStores();logMsg("已新增百佳剔選店舖："+name);
+    }
+    function deleteParkCustomStore(id){
+      if(!currentUser||currentUser.role!=="admin")return;
+      const item=(state.customStores?.parknshop||[]).find(x=>x.id===id); if(!item)return;
+      if(!confirm("刪除自訂店舖「"+item.name+"」？已建立訂單唔受影響。"))return;
+      state.customStores.parknshop=state.customStores.parknshop.filter(x=>x.id!==id); storeSelection={}; pushCloud();renderStores();
+    }
     function renderStores(){
-      const drivers=storeDrivers();
+      const drivers=storeDrivers(); const stores=allParkStores();
       const allSel=document.getElementById("storeDriverAll");
       if(allSel && !allSel.options.length){ allSel.innerHTML=drivers.map(u=>`<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}</option>`).join(""); }
       const q=(document.getElementById("storeSearch")?.value||"").trim().toLowerCase();
       const list=document.getElementById("storeList"); if(!list) return;
-      list.innerHTML=STORES.map((st,i)=>{
+      list.innerHTML=stores.map((st,i)=>{
         if(q && !(st[0]+" "+st[1]).toLowerCase().includes(q)) return "";
-        const sel=storeSelection[i];
-        const qty=sel?sel.qty:st[2];
-        const drvId=sel?sel.driverId:(allSel?.value||drivers[0]?.id||""); const sur=sel?(sel.surcharge||0):0;
-        return `<div class="order-item"><label style="display:flex;gap:8px;align-items:flex-start;font-size:1rem;"><input type="checkbox" style="width:22px;height:22px;flex:0 0 auto;" ${sel?"checked":""} onchange="toggleStore(${i},this.checked)" /><span><strong>${escapeHtml(st[0])}</strong><br/><span class="muted">${escapeHtml(st[1])}</span></span></label><div class="row"><div><label>件數</label><input type="number" min="1" value="${qty}" onchange="setStoreQty(${i},this.value)" /></div><div><label>附加費 ($)</label><input type="number" min="0" value="${sur}" onchange="setStoreSurcharge(${i},this.value)" /></div><div><label>司機</label><select onchange="setStoreDriver(${i},this.value)">${drivers.map(u=>`<option value="${escapeAttr(u.id)}" ${u.id===drvId?"selected":""}>${escapeHtml(u.name)}</option>`).join("")}</select></div></div></div>`;
+        const sel=storeSelection[i]; const qty=sel?sel.qty:st[2];
+        const drvId=sel?sel.driverId:(allSel?.value||drivers[0]?.id||""); const sur=sel?(sel.surcharge||0):0; const code=sel?(sel.code||""):"";
+        const extras=sel?(sel.extras||[]):[];
+        const extraHtml=extras.map((ex,j)=>`<div style="border-top:1px dashed var(--line);margin-top:8px;padding-top:8px;"><strong>同店第 ${j+2} 張單</strong><div class="row"><div><label>件數</label><input type="number" min="1" value="${ex.qty}" onchange="setStoreExtraQty(${i},${j},this.value)" /></div><div><label>單號／DN（可選）</label><input value="${escapeAttr(ex.code||"")}" placeholder="留空自動" onchange="setStoreExtraCode(${i},${j},this.value)" /></div><div><label>附加費 ($)</label><input type="number" min="0" value="${ex.surcharge||0}" onchange="setStoreExtraSurcharge(${i},${j},this.value)" /></div></div><button class="sec sm" onclick="removeStoreExtra(${i},${j})">移除呢張</button></div>`).join("");
+        return `<div class="order-item"><label style="display:flex;gap:8px;align-items:flex-start;font-size:1rem;"><input type="checkbox" style="width:22px;height:22px;flex:0 0 auto;" ${sel?"checked":""} onchange="toggleStore(${i},this.checked)" /><span><strong>${escapeHtml(st[0])}</strong>${st[3]?' <span class="muted">（自訂）</span>':''}<br/><span class="muted">${escapeHtml(st[1])}</span></span></label><div class="row"><div><label>件數</label><input type="number" min="1" value="${qty}" onchange="setStoreQty(${i},this.value)" /></div><div><label>單號／DN（可選）</label><input value="${escapeAttr(code)}" placeholder="${escapeAttr(st[0].split(" ")[0])}" onchange="setStoreCode(${i},this.value)" /></div><div><label>附加費 ($)</label><input type="number" min="0" value="${sur}" onchange="setStoreSurcharge(${i},this.value)" /></div><div><label>司機</label><select onchange="setStoreDriver(${i},this.value)">${drivers.map(u=>`<option value="${escapeAttr(u.id)}" ${u.id===drvId?"selected":""}>${escapeHtml(u.name)}</option>`).join("")}</select></div></div>${sel?extraHtml+`<button class="sec sm" style="margin-top:8px;" onclick="addStoreExtra(${i})">＋加多一張同店單</button>`:""}${st[3]?`<button class="sec sm" style="margin-top:8px;margin-left:6px;" onclick="deleteParkCustomStore('${st[3]}')">刪除自訂店</button>`:""}</div>`;
       }).join("") || '<div class="muted">搵唔到分店</div>';
       updateStoreSummary();
     }
-    function ensureStore(i){ if(!storeSelection[i]){ const d=document.getElementById("storeDriverAll")?.value||storeDrivers()[0]?.id||""; storeSelection[i]={qty:STORES[i][2],driverId:d,surcharge:0}; } return storeSelection[i]; }
-    function toggleStore(i,on){ if(on) ensureStore(i); else delete storeSelection[i]; updateStoreSummary(); }
+    function ensureStore(i){ if(!storeSelection[i]){ const d=document.getElementById("storeDriverAll")?.value||storeDrivers()[0]?.id||""; storeSelection[i]={qty:allParkStores()[i][2],driverId:d,surcharge:0,code:"",extras:[]}; } if(!Array.isArray(storeSelection[i].extras))storeSelection[i].extras=[]; return storeSelection[i]; }
+    function toggleStore(i,on){ if(on) ensureStore(i); else delete storeSelection[i]; renderStores(); }
     function setStoreQty(i,v){ ensureStore(i).qty=Math.max(1,Number(v)||1); updateStoreSummary(); }
     function setStoreDriver(i,v){ ensureStore(i).driverId=v; }
     function setStoreSurcharge(i,v){ ensureStore(i).surcharge=Math.max(0,Number(v)||0); updateStoreSummary(); }
+    function setStoreCode(i,v){ ensureStore(i).code=String(v||"").trim(); }
+    function addStoreExtra(i){ ensureStore(i).extras.push({qty:10,code:"",surcharge:0}); renderStores(); }
+    function removeStoreExtra(i,j){ ensureStore(i).extras.splice(j,1); renderStores(); }
+    function setStoreExtraQty(i,j,v){ ensureStore(i).extras[j].qty=Math.max(1,Number(v)||1); updateStoreSummary(); }
+    function setStoreExtraCode(i,j,v){ ensureStore(i).extras[j].code=String(v||"").trim(); }
+    function setStoreExtraSurcharge(i,j,v){ ensureStore(i).extras[j].surcharge=Math.max(0,Number(v)||0); updateStoreSummary(); }
     function applyStoreDriverAll(){ const v=document.getElementById("storeDriverAll").value; Object.values(storeSelection).forEach(x=>x.driverId=v); renderStores(); }
-    function toggleAllStores(on){ storeSelection={}; if(on) STORES.forEach((_,i)=>ensureStore(i)); renderStores(); }
-    function updateStoreSummary(){ const idx=Object.keys(storeSelection); const totalQty=idx.reduce((s,i)=>s+storeSelection[i].qty,0); const amt=idx.reduce((s,i)=>s+calcRate(storeSelection[i].qty),0); const surTot=idx.reduce((s,i)=>s+(storeSelection[i].surcharge||0),0); const el=document.getElementById("storeSummary"); if(el) el.textContent=`已剔選 ${idx.length} 間，共 ${totalQty} 件，預計運費 $${amt}，附加費 $${surTot}`; }
+    function toggleAllStores(on){ storeSelection={}; if(on) allParkStores().forEach((_,i)=>ensureStore(i)); renderStores(); }
+    function updateStoreSummary(){ const idx=Object.keys(storeSelection); let orders=0,totalQty=0,amt=0,surTot=0; idx.forEach(i=>{const sel=storeSelection[i],rows=[sel,...(sel.extras||[])];orders+=rows.length;const q=rows.reduce((s,x)=>s+x.qty,0);totalQty+=q;amt+=calcRate(q);surTot+=rows.reduce((s,x)=>s+(x.surcharge||0),0);}); const el=document.getElementById("storeSummary"); if(el) el.textContent=`已剔選 ${idx.length} 間／${orders} 張單，共 ${totalQty} 件，預計運費 $${amt}（同店合併計），附加費 $${surTot}`; }
     function createStoreOrders(){
       if(!currentUser||currentUser.role!=="admin") return;
       const date=document.getElementById("storeDate")?.value||hkDateKey();
-      const customer=document.getElementById("storeCustomer")?.value.trim()||"";
+      const customer=document.getElementById("storeCustomer")?.value.trim()||""; if(isNipponCustomer(customer)){alert("NIPPON ICHIBA 請用下面 NIPPON 剔選派單");return;}
       const idx=Object.keys(storeSelection).map(Number).sort((a,b)=>a-b);
       if(!idx.length){ alert("請先剔選分店"); return; }
-      let added=0,dup=0;
-      idx.forEach(i=>{
-        const label=STORES[i][0]; const code=label.split(" ")[0];
-        if(state.orders.some(o=>o.code===code&&o.date===date)){ dup++; return; }
-        const sel=storeSelection[i];
-        state.orders.unshift({id:"ord_"+Date.now()+"_"+i+"_"+Math.random().toString(36).slice(2,6),code,date,store:label,customer,address:STORES[i][1],driverId:sel.driverId,qty:sel.qty,amount:calcRate(sel.qty),surcharge:sel.surcharge||0,expenses:{tunnel:0,parking:0,other:0},photos:[],dnPhotos:[],expensePhotos:[],oneDrive:odEmptyMeta(),status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()});
-        added++;
+      const stores=allParkStores(); const planned=[];
+      idx.forEach(i=>{ const st=stores[i],sel=storeSelection[i],base=st[0].split(" ")[0];
+        planned.push({st,sel,qty:sel.qty,surcharge:sel.surcharge||0,code:String(sel.code||"").trim()||base});
+        (sel.extras||[]).forEach((ex,j)=>planned.push({st,sel,qty:ex.qty,surcharge:ex.surcharge||0,code:String(ex.code||"").trim()||(base+"-"+(j+2))}));
       });
-      storeSelection={}; pushCloud(); renderStores();
-      const msg=`派單完成（${date}）：新增 ${added} 單`+(dup?`，跳過同日重複 ${dup} 單`:"");
-      logMsg(msg); alert(msg);
+      const seen=new Set(),dups=[];
+      planned.forEach(p=>{ if(seen.has(p.code)||state.orders.some(o=>o.code===p.code&&o.date===date))dups.push(p.code); seen.add(p.code); });
+      if(dups.length){alert("單號／DN 重複，未建立任何訂單："+[...new Set(dups)].join("、")+"。請改單號再試。");return;}
+      planned.forEach((p,k)=>{ state.orders.unshift({id:"ord_"+Date.now()+"_"+k+"_"+Math.random().toString(36).slice(2,6),code:p.code,date,store:p.st[0],customer,address:p.st[1],driverId:p.sel.driverId,qty:p.qty,amount:calcRate(p.qty),surcharge:p.surcharge,expenses:{tunnel:0,parking:0,other:0,tc:0},photos:[],dnPhotos:[],expensePhotos:[],oneDrive:odEmptyMeta(),status:"pending",signedBy:"",signedAt:"",createdAt:new Date().toISOString()}); });
+      storeSelection={}; pushCloud(); renderStores(); renderAll();
+      const msg=`派單完成（${date}）：新增 ${planned.length} 單`; logMsg(msg); alert(msg);
     }
 
     function importWhatsApp() {
@@ -1696,15 +1822,17 @@
         if (!code || parts.length < 2) { invalid++; return; }
         if (seenInBatch.has(code) || state.orders.some(o => o.code === code)) { dup++; return; }
         seenInBatch.add(code);
-        let drv = state.users.find(u => u.role === "driver" && u.name === drvName);
-        if (!drv) { unknownDriver++; drv = state.users.find(u => u.role === "driver"); }
+        if (EXPENSE_MODE!=="actual" && isNipponCustomer(customerName)) { invalid++; return; }
+        const nippon = EXPENSE_MODE==="actual" && isNipponCustomer(customerName);
+        let drv = nippon ? kwokDriver() : visibleUsers().find(u => u.role === "driver" && u.name === drvName && !isKwokUser(u));
+        if (!drv) { unknownDriver++; drv = visibleUsers().find(u => u.role === "driver" && !isKwokUser(u)); }
         if (!drv) { invalid++; return; }
         const q = Math.max(1, Number(qty) || 1);
         state.orders.unshift({
           id: "ord_" + Date.now() + "_" + idx + "_" + Math.random().toString(36).slice(2, 6),
-          code, date: importDate, store: store || "未填分店", customer: customerName || "",
-          driverId: drv.id, qty: q, amount: calcRate(q),
-          expenses: { tunnel: 0, parking: 0, other: 0 },
+          code, date: importDate, store: store || "未填分店", customer: nippon ? NIPPON_CUSTOMER : (customerName || ""), customerType: nippon ? "nippon" : "",
+          driverId: drv.id, qty: q, amount: orderRate(q,customerName,null),
+          expenses: { tunnel: 0, parking: 0, other: 0, tc: 0 },
           photos: [], dnPhotos: [], expensePhotos: [], oneDrive: odEmptyMeta(), status: "pending", signedBy: "", signedAt: "",
           createdAt: new Date().toISOString()
         });
@@ -1723,11 +1851,11 @@
     function monthRows(){
       const ym=document.getElementById("monthPicker")?.value||hkDateKey().slice(0,7);
       const isAdmin=currentUser.role==="admin";
-      const visible=isAdmin?state.orders:state.orders.filter(o=>o.driverId===currentUser.id);
+      const visible=isAdmin?visibleOrders():visibleOrders().filter(o=>o.driverId===currentUser.id);
       const feeMap=orderFeeInfoMap();
       const byDay={};
       visible.filter(o=>(o.date||"").startsWith(ym)).forEach(o=>{
-        const ex=o.expenses||{}; const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
+        const exp=expenseTotal(o);
         if(!byDay[o.date]) byDay[o.date]={date:o.date,count:0,signed:0,amount:0,exp:0,surcharge:0};
         byDay[o.date].count++; if(o.status==="signed")byDay[o.date].signed++;
         byDay[o.date].amount+=allocatedDriverFee(o,feeMap); byDay[o.date].exp+=exp; byDay[o.date].surcharge+=Number(o.surcharge)||0;
@@ -1741,19 +1869,19 @@
       const tot=rows.reduce((t,r)=>({count:t.count+r.count,signed:t.signed+r.signed,amount:t.amount+r.amount,exp:t.exp+r.exp,surcharge:t.surcharge+(r.surcharge||0)}),{count:0,signed:0,amount:0,exp:0,surcharge:0});
       document.getElementById("monthSummary").textContent=`${ym} 全月：${tot.count} 單（已簽收 ${tot.signed}）｜ 運費 $${tot.amount.toFixed(2)} ｜ 雜費 $${tot.exp.toFixed(2)} ｜ 附加費 $${tot.surcharge.toFixed(2)} ｜ 合計 $${(tot.amount+tot.exp+tot.surcharge).toFixed(2)}`;
       // 司機分攤：全月總雜費 ÷ 全月總單數 = 每單分攤；應得 = 自己運費 + 自己雜費 - 分攤雜費
-      const ymOrders=state.orders.filter(o=>(o.date||"").startsWith(ym)); const feeMap=orderFeeInfoMap(); // 分攤要用全體司機總數計，司機版都一樣
+      const ymOrders=visibleOrders().filter(o=>(o.date||"").startsWith(ym)); const feeMap=orderFeeInfoMap(); // 分攤要用全體司機總數計，司機版都一樣
       const allCount=ymOrders.length;
       const allExp=ymOrders.reduce((sum,o)=>{const ex=o.expenses||{};return sum+(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);},0);
       const perOrder=allCount?allExp/allCount:0;
       const byDriver={};
-      state.users.filter(u=>u.role==="driver").forEach(u=>{byDriver[u.id]={driverId:u.id,count:0,amount:0,exp:0,surcharge:0};});
+      visibleUsers().filter(u=>u.role==="driver").forEach(u=>{byDriver[u.id]={driverId:u.id,count:0,amount:0,exp:0,surcharge:0};});
       ymOrders.forEach(o=>{const ex=o.expenses||{};const exp=(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);
         if(!byDriver[o.driverId])byDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0,surcharge:0};
         byDriver[o.driverId].count++;byDriver[o.driverId].amount+=allocatedDriverFee(o,feeMap);byDriver[o.driverId].exp+=exp;byDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
-      const drvRows=Object.values(byDriver).filter(r=>currentUser.role==="admin"||r.driverId===currentUser.id).sort((a,b)=>(b.count-a.count)||String(state.users.find(u=>u.id===a.driverId)?.name||a.driverId).localeCompare(String(state.users.find(u=>u.id===b.driverId)?.name||b.driverId),"zh-Hant"));
+      const drvRows=Object.values(byDriver).filter(r=>currentUser.role==="admin"||r.driverId===currentUser.id).sort((a,b)=>(b.count-a.count)||String(visibleUsers().find(u=>u.id===a.driverId)?.name||a.driverId).localeCompare(String(visibleUsers().find(u=>u.id===b.driverId)?.name||b.driverId),"zh-Hant"));
       document.getElementById("monthDriverList").innerHTML=drvRows.length?
         `<div class="muted" style="margin-bottom:6px;">全體司機全月 ${allCount} 單，總雜費 $${allExp.toFixed(2)}，每單分攤 $${perOrder.toFixed(2)}</div>`+
-        drvRows.map(r=>{const drv=state.users.find(u=>u.id===r.driverId);const share=r.count*perOrder;const diff=r.exp-share;const net=r.amount+r.exp+(r.surcharge||0)-share;
+        drvRows.map(r=>{const drv=visibleUsers().find(u=>u.id===r.driverId);const share=r.count*perOrder;const diff=r.exp-share;const net=r.amount+r.exp+(r.surcharge||0)-share;
           return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(drv?drv.name:r.driverId)}</strong><span class="badge ok">應得 $${net.toFixed(2)}</span><button class="sec sm" onclick="exportDriverStatement('${escapeAttr(r.driverId)}')">匯出月結單 Excel</button></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount} ｜ 自己雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 分攤雜費 $${share.toFixed(2)} ｜ 雜費${Math.abs(diff)<0.005?"無需補扣":(diff>0?"已補回":"已扣除")+" $"+Math.abs(diff).toFixed(2)}</div></div>`;}).join("")
         :'<div class="muted">呢個月暫無派單</div>';
       document.getElementById("monthList").innerHTML=rows.length?rows.map(r=>{
@@ -1762,7 +1890,7 @@
           if(!dayByDriver[o.driverId])dayByDriver[o.driverId]={driverId:o.driverId,count:0,amount:0,exp:0,surcharge:0};
           dayByDriver[o.driverId].count++;dayByDriver[o.driverId].amount+=allocatedDriverFee(o,feeMap);dayByDriver[o.driverId].exp+=exp;dayByDriver[o.driverId].surcharge+=Number(o.surcharge)||0;});
         const dayRows=Object.values(dayByDriver).filter(x=>currentUser.role==="admin"||x.driverId===currentUser.id);
-        const detail=dayRows.map(x=>{const drv=state.users.find(u=>u.id===x.driverId);const share=x.count*perOrder;const net=x.amount+x.exp+(x.surcharge||0)-share;
+        const detail=dayRows.map(x=>{const drv=visibleUsers().find(u=>u.id===x.driverId);const share=x.count*perOrder;const net=x.amount+x.exp+(x.surcharge||0)-share;
           return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);"><strong style="color:var(--ink);">${escapeHtml(drv?drv.name:x.driverId)}</strong>：${x.count} 單 ｜ 運費 $${x.amount.toFixed(2)} ｜ 自己雜費 $${x.exp.toFixed(2)} ｜ 附加費 $${(x.surcharge||0).toFixed(2)} ｜ 分攤 $${share.toFixed(2)} ｜ 應得 $${net.toFixed(2)}</div>`;}).join("");
         return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.date)}</strong><span class="badge ${r.signed===r.count?"ok":""}">${r.signed}/${r.count} 已簽收</span></div><div class="muted" style="margin-top:4px;">派送 ${r.count} 單 ｜ 運費 $${r.amount.toFixed(2)} ｜ 雜費 $${r.exp.toFixed(2)} ｜ 附加費 $${(r.surcharge||0).toFixed(2)} ｜ 合計 $${(r.amount+r.exp+(r.surcharge||0)).toFixed(2)}</div><button class="sec sm" style="margin-top:8px;" onclick="toggleDayDetail(this)">展開每日總結 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div>`;
       }).join(""):'<div class="muted">呢個月暫無派單</div>';
@@ -1807,27 +1935,29 @@
       const list = document.getElementById("customerNameList");
       if (!list) return;
       if (!currentUser || currentUser.role !== "admin") { list.innerHTML = ""; return; }
-      const names = [...new Set(state.orders.map(o => String(o.customer || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
+      const names = [...new Set(visibleOrders().map(o => String(o.customer || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
       list.innerHTML = names.map(n => `<option value="${escapeAttr(n)}"></option>`).join("");
     }
     function openNavigation(orderId) {
-      const o = state.orders.find(x => x.id === orderId);
+      const o = visibleOrders().find(x => x.id === orderId);
       if (!o) return;
       const dest = String(o.address || o.store || "").trim();
       if (!dest) { alert("呢張單未填地址／分店，導航唔到"); return; }
       window.open("https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(dest), "_blank", "noopener");
     }
-    function customerDisplayName(name) { return name === "未填客人" ? "Customer not specified" : (name === "東成" ? "Tung Shing" : name); }
+    function customerDisplayName(name) { return name === "未填客人" ? "Customer not specified" : (name === "東成" ? "Tung Shing" : (isNipponCustomer(name) ? "Nippon Ichiba" : name)); }
     function customerRows() {
       const ym = document.getElementById("customerMonthPicker")?.value || hkDateKey().slice(0, 7);
       const byCustomer = {};
-      groupedOrders(state.orders.filter(o => (o.date || "").startsWith(ym))).forEach(g => {
+      groupedOrders(visibleOrders().filter(o => (o.date || "").startsWith(ym))).forEach(g => {
         const customer = g.customer || "未填客人";
-        if (!byCustomer[customer]) byCustomer[customer] = { customer, count: 0, groupCount: 0, signed: 0, qty: 0, base: 0, over: 0, deliveryFee: 0, surcharge: 0, tunnel: 0, parking: 0, other: 0, misc: 0, total: 0, signedTotal: 0, groups: [], orders: [] };
-        const r = byCustomer[customer];
+        const period = g.isNippon ? nipponPeriodForDate(g.date) : "";
+        const rowKey = g.isNippon ? customer + "|" + period : customer;
+        if (!byCustomer[rowKey]) byCustomer[rowKey] = { customer, period, isNippon: Boolean(g.isNippon), count: 0, groupCount: 0, signed: 0, qty: 0, base: 0, over: 0, deliveryFee: 0, surcharge: 0, tunnel: 0, parking: 0, other: 0, tc: 0, misc: 0, total: 0, signedTotal: 0, groups: [], orders: [] };
+        const r = byCustomer[rowKey];
         r.count += g.count; r.groupCount++; r.signed += g.signed; r.qty += g.qty;
         r.base += g.base; r.over += g.over; r.deliveryFee += g.customerFee;
-        r.surcharge += g.surcharge; r.tunnel += g.tunnel; r.parking += g.parking; r.other += g.other; r.misc += g.misc; r.total += g.total;
+        r.surcharge += g.surcharge; r.tunnel += g.tunnel; r.parking += g.parking; r.other += g.other; r.tc += g.tc||0; r.misc += g.misc; r.total += g.total;
         if (g.signed === g.count) r.signedTotal += g.total;
         r.groups.push(g); r.orders.push(...g.orders);
       });
@@ -1835,9 +1965,10 @@
       const rows = Object.values(byCustomer).map(r => {
         r.groups.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.store).localeCompare(String(b.store), "zh-Hant"));
         // 兩版對客總數唔同，收款標記分開存；舊共用標記只喺金額同本版應收相同時先讀，避免撈亂
-        const legacyPay = payments["statement|" + ym + "|" + r.customer];
-        const pay = payments[EXPENSE_MODE + "|" + ym + "|" + r.customer]
-          || payments[(EXPENSE_MODE === "actual" ? "actual|" : "alloc|") + ym + "|" + r.customer]
+        r.paymentKey = EXPENSE_MODE + "|" + ym + "|" + r.customer + (r.isNippon ? "|" + r.period : "");
+        const legacyPay = r.isNippon ? null : payments["statement|" + ym + "|" + r.customer];
+        const pay = payments[r.paymentKey]
+          || (r.isNippon ? null : payments[(EXPENSE_MODE === "actual" ? "actual|" : "alloc|") + ym + "|" + r.customer])
           || (legacyPay && Math.abs((Number(legacyPay.amount) || 0) - r.total) < 0.005 ? legacyPay : null);
         r.paid = Boolean(pay && pay.paid);
         r.paidAt = r.paid ? (pay.paidAt || "") : "";
@@ -1874,7 +2005,7 @@
                   ? `<span class="badge">已收 $${r.received.toFixed(2)}，尚欠 $${r.outstanding.toFixed(2)}</span>`
                   : `<span class="badge ok">已收 $${r.received.toFixed(2)}，多收 $${Math.abs(r.outstanding).toFixed(2)}</span>`));
         const detail = r.groups.map(g => {
-          const drv = state.users.find(u => u.id === g.driverId);
+          const drv = visibleUsers().find(u => u.id === g.driverId);
           const codes = g.orders.map(o => {
             const dnLink = odMeta(o).dn.link;
             if (dnLink && odKnownPhotoCount(o, "dn")) return `<a href="${escapeAttr(dnLink)}" target="_blank" rel="noopener" style="color:#0563c1;text-decoration:underline;">${escapeHtml(o.code)}</a>`;
@@ -1883,12 +2014,13 @@
               : escapeHtml(o.code);
           }).join(", ");
           const qtys = g.orders.map(o => Number(o.qty) || 0).join("+");
-          const miscText = EXPENSE_MODE === "actual" ? ` + 隧道 $${g.tunnel.toFixed(2)} + 泊車 $${g.parking.toFixed(2)} + 其他雜費 $${g.other.toFixed(2)}` : "";
+          const miscText = g.isNippon ? ` + Tunnel $${g.tunnel.toFixed(2)} + Car park $${g.parking.toFixed(2)} + T/C $${(g.tc||0).toFixed(2)}` : (EXPENSE_MODE === "actual" ? ` + 隧道 $${g.tunnel.toFixed(2)} + 泊車 $${g.parking.toFixed(2)} + 其他雜費 $${g.other.toFixed(2)}` : "");
           return `<div class="muted" style="padding:6px 0;border-top:1px dashed var(--line);">${escapeHtml(g.date)} ｜ ${escapeHtml(g.store)} ｜ DN：${codes} ｜ 司機：${escapeHtml(drv ? drv.name : g.driverId)}<br>箱數 ${escapeHtml(qtys)}${g.count > 1 ? `（合併 ${g.qty} 箱，計一次）` : ""} ｜ Delivery fee $${g.customerFee.toFixed(2)}${miscText} + 附加費 $${g.surcharge.toFixed(2)} = <strong style="color:var(--ink);">$${g.total.toFixed(2)}</strong> ｜ 已簽收 ${g.signed}/${g.count}</div>`;
         }).join("");
-        return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(r.customer)}</strong>${badge}</div>` +
-          `<div class="muted" style="margin-top:4px;">${r.count} 張單（${r.groupCount} 轉，已簽收 ${r.signed}）｜ ${r.qty} 箱 ｜ Delivery fee $${r.deliveryFee.toFixed(2)}（基本 $${r.base.toFixed(2)}＝$220 × ${r.groupCount} 轉＋超件 $${r.over.toFixed(2)}）${EXPENSE_MODE === "actual" ? ` + 隧道 $${r.tunnel.toFixed(2)} + 泊車 $${r.parking.toFixed(2)} + 其他雜費 $${r.other.toFixed(2)}` : ""} + 附加費 $${r.surcharge.toFixed(2)} = <strong style="color:var(--ink);">應收 $${r.total.toFixed(2)}</strong>${r.signed < r.count ? ` ｜ 未簽收金額 $${(r.total - r.signedTotal).toFixed(2)}` : ""}</div>` +
-          `<div style="margin-top:8px;"><button class="${r.paid ? "sec" : "ok"} sm" onclick="toggleCustomerPaid(${idx})">${r.paid ? "取消已收" : "標記已收"}</button> <button class="sec sm" onclick="exportCustomerStatement(${idx})">匯出月結單 Excel</button> <button class="sec sm" onclick="toggleCustomerDetail(this)">展開明細 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div></div>`;
+        const range=r.isNippon?nipponPeriodRange(ym,r.period):null; const title=r.isNippon?`${r.customer}（${range.startDay}–${range.endDay}日）`:r.customer;
+        return `<div class="order-item"><div class="topbar"><strong>${escapeHtml(title)}</strong>${badge}</div>` +
+          `<div class="muted" style="margin-top:4px;">${r.count} 張單（${r.groupCount} 轉，已簽收 ${r.signed}）｜ ${r.qty} 箱 ｜ Delivery fee $${r.deliveryFee.toFixed(2)}（基本 $${r.base.toFixed(2)}${r.isNippon?"（$150 包10件，特殊單手填）":`＝$220 × ${r.groupCount} 轉`}＋超件 $${r.over.toFixed(2)}）${r.isNippon ? ` + Tunnel $${r.tunnel.toFixed(2)} + Car park $${r.parking.toFixed(2)} + T/C $${r.tc.toFixed(2)}` : (EXPENSE_MODE === "actual" ? ` + 隧道 $${r.tunnel.toFixed(2)} + 泊車 $${r.parking.toFixed(2)} + 其他雜費 $${r.other.toFixed(2)}` : "")}${r.isNippon?"":` + 附加費 $${r.surcharge.toFixed(2)}`} = <strong style="color:var(--ink);">應收 $${r.total.toFixed(2)}</strong>${r.signed < r.count ? ` ｜ 未簽收金額 $${(r.total - r.signedTotal).toFixed(2)}` : ""}</div>` +
+          `<div style="margin-top:8px;"><button class="${r.paid ? "sec" : "ok"} sm" onclick="toggleCustomerPaid(${idx})">${r.paid ? "取消已收" : "標記已收"}</button> <button class="sec sm" onclick="exportCustomerStatement(${idx})">${r.isNippon?"匯出半月月結單 Excel":"匯出月結單 Excel"}</button> <button class="sec sm" onclick="toggleCustomerDetail(this)">展開明細 ▾</button><div class="hidden" style="margin-top:6px;">${detail}</div></div></div>`;
       }).join("") : '<div class="muted">呢個月暫無派單</div>';
     }
     function toggleCustomerPaid(idx) {
@@ -1897,22 +2029,25 @@
       if (!r) return;
       if (!state.customerPayments || typeof state.customerPayments !== "object") state.customerPayments = {};
       const ym = customerViewCache.ym;
+      const paymentKey = r.paymentKey || (EXPENSE_MODE + "|" + ym + "|" + r.customer);
       if (r.paid) {
-        delete state.customerPayments[EXPENSE_MODE + "|" + ym + "|" + r.customer];
-        delete state.customerPayments[(EXPENSE_MODE === "actual" ? "actual|" : "alloc|") + ym + "|" + r.customer];
-        const legacyPay = state.customerPayments["statement|" + ym + "|" + r.customer];
-        if (legacyPay && Math.abs((Number(legacyPay.amount) || 0) - r.total) < 0.005) delete state.customerPayments["statement|" + ym + "|" + r.customer];
-        logMsg(`對客月結：${r.customer} ${ym} 已取消已收標記`);
+        delete state.customerPayments[paymentKey];
+        if (!r.isNippon) {
+          delete state.customerPayments[(EXPENSE_MODE === "actual" ? "actual|" : "alloc|") + ym + "|" + r.customer];
+          const legacyPay = state.customerPayments["statement|" + ym + "|" + r.customer];
+          if (legacyPay && Math.abs((Number(legacyPay.amount) || 0) - r.total) < 0.005) delete state.customerPayments["statement|" + ym + "|" + r.customer];
+        }
+        logMsg(`對客月結：${r.customer} ${ym}${r.isNippon?" "+r.period:""} 已取消已收標記`);
       } else {
-        state.customerPayments[EXPENSE_MODE + "|" + ym + "|" + r.customer] = { paid: true, paidAt: hkDateKey(), amount: r.total };
-        logMsg(`對客月結：${r.customer} ${ym} 標記已收 $${r.total.toFixed(2)}`);
+        state.customerPayments[paymentKey] = { paid: true, paidAt: hkDateKey(), amount: r.total };
+        logMsg(`對客月結：${r.customer} ${ym}${r.isNippon?" "+r.period:""} 標記已收 $${r.total.toFixed(2)}`);
       }
       pushCloud();
       renderCustomer();
     }
     function exportCustomerCsv() {
       if (!currentUser || currentUser.role !== "admin") return;
-      const { ym, rows } = customerRows();
+      const { ym, rows: allRows } = customerRows(); const rows = allRows.filter(r=>!r.isNippon); const nipponRows = allRows.filter(r=>r.isNippon);
       const displayCustomer = customerDisplayName;
       const CSV_COLS = 16;
       const csvRow = cells => {
@@ -1944,6 +2079,15 @@
         lines.push(csvRow([displayCustomer(r.customer), g.date, g.store, g.orders.map(o => o.code).join(", "), g.orders.map(o => Number(o.qty) || 0).join("+"), g.qty,
           g.customerFee.toFixed(2), EXPENSE_MODE === "actual" ? g.tunnel.toFixed(2) : "", EXPENSE_MODE === "actual" ? g.parking.toFixed(2) : "", EXPENSE_MODE === "actual" ? g.other.toFixed(2) : "", g.surcharge.toFixed(2), g.total.toFixed(2)]));
       }));
+      if (nipponRows.length) {
+        lines.push(csvRow([]));
+        lines.push(csvRow(["Nippon Ichiba half-month statement", ym]));
+        lines.push(csvRow(["Period", "Date", "Shipment to", "DN Number", "DN suffix", "Number of carton(s)", "Number of carton(s) charge", "Delivery fee", "Tunnel", "Car park", "T/C", "Total"]));
+        nipponRows.forEach(r=>r.groups.forEach(g=>{
+          const range=nipponPeriodRange(ym,r.period); const periodLabel=`${range.startDay}-${range.endDay}`;
+          g.orders.forEach((o,oi)=>{ const dn=splitDn(o.code); lines.push(csvRow([periodLabel,g.date,g.store,dn.main,dn.suffix,Number(o.qty)||0,oi===g.orders.length-1?(g.chargeLabel||g.qty):"",oi===g.orders.length-1?g.customerFee.toFixed(2):"",oi===0?g.tunnel.toFixed(2):"",oi===0?g.parking.toFixed(2):"",oi===0?(g.tc||0).toFixed(2):"",oi===g.orders.length-1?g.total.toFixed(2):""])); });
+        }));
+      }
       const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -2100,8 +2244,76 @@
         { name: "xl/styles.xml", data: styles }
       ]);
     }
+
+    function buildNipponStatementXlsx(r, ym, bank) {
+      const months=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+      const mon=months[Number(ym.slice(5,7))-1]; const range=nipponPeriodRange(ym,r.period);
+      const title=`Nippon Ichiba Monthly Statement (${range.startDay} ${mon} - ${range.endDay} ${mon})`;
+      const headers=["Date","Shipment to","DN Number","","Number of\ncarton(s)","Number of\ncarton(s) charge","Delivery\nfee","Tunnel","Car park","T/C","Total"];
+      const cols=["A","B","C","D","E","F","G","H","I","J","K"];
+      const cellStr=(ref,style,v)=>`<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
+      const cellNum=(ref,style,v,formula)=>`<c r="${ref}" s="${style}">${formula?`<f>${xmlEscape(formula)}</f>`:""}<v>${v}</v></c>`;
+      const cellBlank=(ref,style)=>`<c r="${ref}" s="${style}"/>`;
+      const hyperlinkRefs=[],hyperlinkRels=[],relByUrl=new Map();
+      const register=(ref,url)=>{ if(!relByUrl.has(url)){const id="rId"+(hyperlinkRels.length+1);relByUrl.set(url,id);hyperlinkRels.push({id,url});} hyperlinkRefs.push({ref,id:relByUrl.get(url)}); };
+      const textLink=(ref,style,url,v)=>{register(ref,url);return cellStr(ref,style,v);};
+      const numLink=(ref,style,url,v)=>{register(ref,url);return cellNum(ref,style,Number(v)||0);};
+      const merges=["A1:K1"];
+      let rowsXml=`<row r="1" ht="28" customHeight="1">${cellStr("A1",1,title)}${cols.slice(1).map(c=>cellBlank(c+"1",1)).join("")}</row>`;
+      rowsXml+=`<row r="2" ht="42" customHeight="1">${headers.map((h,i)=>cellStr(cols[i]+"2",2,h)).join("")}</row>`;
+      let row=3;
+      r.groups.forEach(g=>{
+        const start=row,last=start+g.orders.length-1;
+        const expenseLink=odGroupExpenseLink(g);
+        const dateLabel=`${String(g.date).slice(8,10)}-${mon.charAt(0)+mon.slice(1).toLowerCase()}`;
+        g.orders.forEach((o,oi)=>{
+          const dn=splitDn(o.code); const dnLink=odMeta(o).dn.link && odKnownPhotoCount(o,"dn") ? odMeta(o).dn.link : "";
+          const isLast=oi===g.orders.length-1;
+          const moneyCell=(col,value,linkable)=>{
+            if(oi!==0) return cellBlank(col+row,5);
+            if(linkable && expenseLink && Number(value)) return numLink(col+row,7,expenseLink,value);
+            return Number(value)?cellNum(col+row,5,value):cellBlank(col+row,5);
+          };
+          rowsXml+=`<row r="${row}" ht="20" customHeight="1">`+
+            (oi===0?cellStr("A"+row,3,dateLabel):cellBlank("A"+row,3))+
+            (oi===0?cellStr("B"+row,3,g.store):cellBlank("B"+row,3))+
+            cellStr("C"+row,3,dn.main)+
+            (dn.suffix?(dnLink?textLink("D"+row,6,dnLink,dn.suffix):cellStr("D"+row,4,dn.suffix)):cellBlank("D"+row,4))+
+            cellNum("E"+row,3,Number(o.qty)||0)+
+            (isLast?(g.chargeLabel?cellStr("F"+row,3,g.chargeLabel):cellNum("F"+row,3,g.qty)):cellBlank("F"+row,3))+
+            (isLast?cellNum("G"+row,5,g.customerFee,g.manualFee!==null?"":`150+MAX(0,F${last}-10)*10`):cellBlank("G"+row,5))+
+            moneyCell("H",g.tunnel,false)+moneyCell("I",g.parking,true)+moneyCell("J",g.tc||0,true)+
+            (isLast?cellNum("K"+row,5,g.total,`SUM(G${start}:J${last})`):cellBlank("K"+row,5))+
+            `</row>`;
+          row++;
+        });
+        if(g.count>1) merges.push(`A${start}:A${last}`,`B${start}:B${last}`);
+      });
+      const totalRow=row,firstData=3,lastData=totalRow-1;
+      rowsXml+=`<row r="${totalRow}" ht="20" customHeight="1">${cols.map(c=>{
+        if(c==="G")return cellStr("G"+totalRow,8,"Total");
+        if(c==="K")return cellNum("K"+totalRow,9,r.total,r.groups.length?`SUM(K${firstData}:K${lastData})`:"0");
+        return cellBlank(c+totalRow,9);
+      }).join("")}</row>`;
+      const bankLines=["Bank Account Information","Bank: "+(bank.bank||""),"Account: "+(bank.account||""),"Name: "+(bank.name||"")];
+      bankLines.forEach((line,i)=>{const br=totalRow+2+i; if(i===0)merges.push(`B${br}:E${br}`); rowsXml+=`<row r="${br}">${cellBlank("A"+br,0)}${cellStr("B"+br,i===0?10:11,line)}${i===0?["C","D","E"].map(c=>cellBlank(c+br,0)).join(""):""}</row>`;});
+      const widths=[11,24,24,5,13,14,13,11,11,11,14];
+      const hyperlinksXml=hyperlinkRefs.length?`<hyperlinks>${hyperlinkRefs.map(h=>`<hyperlink ref="${h.ref}" r:id="${h.id}"/>`).join("")}</hyperlinks>`:"";
+      const sheetName=`${range.startDay}-${range.endDay} ${mon}`;
+      const sheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:K${totalRow+5}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsXml}</sheetData><mergeCells count="${merges.length}">${merges.map(mg=>`<mergeCell ref="${mg}"/>`).join("")}</mergeCells>${hyperlinksXml}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+      const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="@"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00;[Red](&quot;$&quot;#,##0.00);&quot;$&quot;-;@"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9E2F3"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FF808080"/></left><right style="thin"><color rgb="FF808080"/></right><top style="thin"><color rgb="FF808080"/></top><bottom style="thin"><color rgb="FF808080"/></bottom><diagonal/></border><border><left style="thin"><color rgb="FF808080"/></left><right style="thin"><color rgb="FF808080"/></right><top style="medium"/><bottom style="double"/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="165" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="165" fontId="2" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+      return zipStore([
+        {name:"[Content_Types].xml",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`},
+        {name:"_rels/.rels",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`},
+        {name:"xl/workbook.xml",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEscape(sheetName)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'${xmlEscape(sheetName)}'!$1:$2</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>`},
+        {name:"xl/_rels/workbook.xml.rels",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`},
+        {name:"xl/worksheets/sheet1.xml",data:sheet},
+        ...(hyperlinkRels.length?[{name:"xl/worksheets/_rels/sheet1.xml.rels",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${hyperlinkRels.map(h=>`<Relationship Id="${h.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEscape(h.url)}" TargetMode="External"/>`).join("")}</Relationships>`}]:[]),
+        {name:"xl/styles.xml",data:styles}
+      ]);
+    }
     function openOrderPhoto(orderId) {
-      const o = state.orders.find(x => x.id === orderId);
+      const o = visibleOrders().find(x => x.id === orderId);
       const src = o ? (orderDnPhotos(o)[0] || orderExpensePhotos(o)[0] || "") : "";
       if (src) openPhotoModal(src); else alert("呢張 DN 未有相");
     }
@@ -2110,10 +2322,11 @@
       const r = customerViewCache.rows[idx];
       if (!r) return;
       saveBankInfo();
-      const blob = buildStatementXlsx(r, customerViewCache.ym, loadBankInfo());
+      const blob = r.isNippon ? buildNipponStatementXlsx(r, customerViewCache.ym, loadBankInfo()) : buildStatementXlsx(r, customerViewCache.ym, loadBankInfo());
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `${String(customerDisplayName(r.customer)).replace(/[\\/:*?"<>|]/g, "_")}_Monthly_Statement_${customerViewCache.ym}.xlsx`;
+      const range = r.isNippon ? nipponPeriodRange(customerViewCache.ym,r.period) : null;
+      a.download = r.isNippon ? `Nippon_Ichiba_Monthly_Statement_${customerViewCache.ym}_${range.startDay}-${range.endDay}.xlsx` : `${String(customerDisplayName(r.customer)).replace(/[\\/:*?"<>|]/g, "_")}_Monthly_Statement_${customerViewCache.ym}.xlsx`;
       a.click();
       logMsg(`已匯出 ${r.customer} 月結單 Excel（${customerViewCache.ym}，應收 $${r.total.toFixed(2)}）`);
     }
@@ -2121,7 +2334,7 @@
     // ===== 逐位司機月結單 Excel（中文；管理員逐位匯出，司機只可匯出自己）=====
     function driverStatementData(driverId, ym) {
       const feeMap = orderFeeInfoMap();
-      const monthOrders = state.orders.filter(o => (o.date || "").startsWith(ym));
+      const monthOrders = visibleOrders().filter(o => (o.date || "").startsWith(ym));
       const orders = monthOrders.filter(o => o.driverId === driverId)
         .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || String(a.store || "").localeCompare(String(b.store || ""), "zh-Hant") || String(a.code || "").localeCompare(String(b.code || "")));
       const rows = orders.map(o => {
@@ -2137,7 +2350,7 @@
           fee: allocatedDriverFee(o, feeMap),
           tunnel: Number(ex.tunnel) || 0,
           parking: Number(ex.parking) || 0,
-          other: Number(ex.other) || 0,
+          other: isNipponOrder(o) ? (Number(ex.tc) || 0) : (Number(ex.other) || 0),
           surcharge: Number(o.surcharge) || 0,
           note: group && group.count > 1
             ? (info.isPrimary ? `同日同舖${group.count}單共${group.qty}件，運費合併計一次` : "已合併計入同日同舖另一張單")
@@ -2155,10 +2368,7 @@
       }), { count: 0, qty: 0, fee: 0, tunnel: 0, parking: 0, other: 0, surcharge: 0 });
       totals.expenses = totals.tunnel + totals.parking + totals.other;
       const allCount = monthOrders.length;
-      const allExpenses = monthOrders.reduce((sum, o) => {
-        const ex = o.expenses || {};
-        return sum + (Number(ex.tunnel) || 0) + (Number(ex.parking) || 0) + (Number(ex.other) || 0);
-      }, 0);
+      const allExpenses = monthOrders.reduce((sum, o) => sum + expenseTotal(o), 0);
       const perOrder = allCount ? allExpenses / allCount : 0;
       const share = totals.count * perOrder;
       const diff = totals.expenses - share;
@@ -2175,7 +2385,7 @@
       const subtitle = EXPENSE_MODE === "allocated"
         ? `${modeLabel}｜應得 = 運費 + 自己雜費 + 附加費 - 分攤雜費`
         : `${modeLabel}｜應得 = 運費 + 自己雜費 + 附加費`;
-      const headers = ["日期", "分店", "DN", "件數", "運費", "隧道費", "泊車費", "其他雜費", "附加費", "備註"];
+      const headers = ["日期", "分店", "DN", "件數", "運費", "隧道費", "泊車費", isKwokUser(driver) ? "T/C" : "其他雜費", "附加費", "備註"];
       const cols = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
       const cellStr = (ref, style, v) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
       const cellNum = (ref, style, v, formula) => `<c r="${ref}" s="${style}">${formula ? `<f>${xmlEscape(formula)}</f>` : ""}<v>${v}</v></c>`;
@@ -2229,7 +2439,7 @@
         return r;
       };
       addSummary("fee", "運費合計", data.totals.fee, `E${totalRow}`, "同日同舖合併運費已計一次");
-      addSummary("expenses", EXPENSE_MODE === "allocated" ? "自己雜費合計" : "自己雜費合計（實報實銷）", data.totals.expenses, `SUM(F${totalRow}:H${totalRow})`, "隧道費 + 泊車費 + 其他雜費");
+      addSummary("expenses", EXPENSE_MODE === "allocated" ? "自己雜費合計" : "自己雜費合計（實報實銷）", data.totals.expenses, `SUM(F${totalRow}:H${totalRow})`, isKwokUser(driver) ? "隧道費 + 泊車費 + T/C" : "隧道費 + 泊車費 + 其他雜費");
       addSummary("surcharge", "附加費合計", data.totals.surcharge, `I${totalRow}`, "唔攤分，全數計入應得");
       if (EXPENSE_MODE === "allocated") {
         addSummary("allCount", "全體司機總單數", data.allCount, "", "全月所有司機派送單數", false);
@@ -2255,9 +2465,9 @@
     }
     function exportDriverStatement(driverId) {
       if (!currentUser) return;
-      if (currentUser.role !== "admin" && driverId !== currentUser.id) { alert("你只可以匯出自己嘅司機月結單"); return; }
+      if ((currentUser.role !== "admin" && driverId !== currentUser.id) || !visibleUsers().some(u=>u.id===driverId)) { alert("你只可以匯出自己嘅司機月結單"); return; }
       const ym = document.getElementById("monthPicker")?.value || hkDateKey().slice(0, 7);
-      const driver = state.users.find(u => u.id === driverId) || { id: driverId, name: driverId, role: "driver" };
+      const driver = visibleUsers().find(u => u.id === driverId) || { id: driverId, name: driverId, role: "driver" };
       const blob = buildDriverStatementXlsx(driver, ym);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -2270,9 +2480,9 @@
       const feeMap=orderFeeInfoMap();
       const {ym,rows}=monthRows();
       const isAdmin=currentUser.role==="admin";
-      const allOrders=state.orders.filter(o=>(o.date||"").startsWith(ym));
+      const allOrders=visibleOrders().filter(o=>(o.date||"").startsWith(ym));
       const allCount=allOrders.length;
-      const allExp=allOrders.reduce((sum,o)=>{const ex=o.expenses||{};return sum+(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);},0);
+      const allExp=allOrders.reduce((sum,o)=>sum+expenseTotal(o),0);
       const perOrder=allCount?allExp/allCount:0;
       const adjustmentText=v=>Math.abs(v)<0.005?"無需補扣":(v>0?`已補回 $${v.toFixed(2)}`:`已扣除 $${Math.abs(v).toFixed(2)}`);
       const allocated=EXPENSE_MODE!=="actual";
@@ -2314,7 +2524,7 @@
         if(!byDrv[o.driverId])byDrv[o.driverId]={count:0,signed:0,amount:0,exp:0,surcharge:0};
         byDrv[o.driverId].count++;if(o.status==="signed")byDrv[o.driverId].signed++;byDrv[o.driverId].amount+=allocatedDriverFee(o,feeMap);byDrv[o.driverId].exp+=exp;byDrv[o.driverId].surcharge+=Number(o.surcharge)||0;});
       Object.entries(byDrv).filter(([id])=>isAdmin||id===currentUser.id).forEach(([id,r])=>{
-        const drv=state.users.find(u=>u.id===id);
+        const drv=visibleUsers().find(u=>u.id===id);
         const subtotal=r.amount+r.exp+r.surcharge;
         if(allocated){
           const share=r.count*perOrder;
@@ -2346,9 +2556,9 @@
       const feeMap=orderFeeInfoMap();
       const {ym,rows}=monthRows();
       const isAdmin=currentUser.role==="admin";
-      const allOrders=state.orders.filter(o=>(o.date||"").startsWith(ym));
+      const allOrders=visibleOrders().filter(o=>(o.date||"").startsWith(ym));
       const allCount=allOrders.length;
-      const allExp=allOrders.reduce((sum,o)=>{const ex=o.expenses||{};return sum+(Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(Number(ex.other)||0);},0);
+      const allExp=allOrders.reduce((sum,o)=>sum+expenseTotal(o),0);
       const perOrder=allCount?allExp/allCount:0;
       const money=v=>(Number(v)||0).toFixed(2);
       const adjustmentText=v=>Math.abs(v)<0.005?"無需補扣":(v>0?`已補回 $${money(v)}`:`已扣除 $${money(Math.abs(v))}`);
@@ -2390,7 +2600,7 @@
         if(!byDrv[o.driverId])byDrv[o.driverId]={count:0,signed:0,amount:0,exp:0,surcharge:0};
         byDrv[o.driverId].count++;if(o.status==="signed")byDrv[o.driverId].signed++;byDrv[o.driverId].amount+=allocatedDriverFee(o,feeMap);byDrv[o.driverId].exp+=exp;byDrv[o.driverId].surcharge+=Number(o.surcharge)||0;});
       Object.entries(byDrv).filter(([id])=>isAdmin||id===currentUser.id).forEach(([id,r])=>{
-        const drv=state.users.find(u=>u.id===id);
+        const drv=visibleUsers().find(u=>u.id===id);
         const subtotal=r.amount+r.exp+r.surcharge;
         if(EXPENSE_MODE==="actual"){
           lines.push([drv?drv.name:id,r.count,r.signed,money(r.amount),money(r.exp),money(r.surcharge),money(subtotal)].map(csvCell).join(","));
@@ -2417,19 +2627,19 @@
         "簽收人","簽收時間","建立時間","相片數量","附加費","備註2","備註3"
       ];
       const feeMap = orderFeeInfoMap();
-      const rows = state.orders.map(o => {
-        const drv = state.users.find(u => u.id === o.driverId);
+      const rows = visibleOrders().map(o => {
+        const drv = visibleUsers().find(u => u.id === o.driverId);
         const ex = o.expenses || {};
         const tunnel = Number(ex.tunnel) || 0;
         const parking = Number(ex.parking) || 0;
-        const other = Number(ex.other) || 0;
+        const other = isNipponOrder(o) ? (Number(ex.tc) || 0) : (Number(ex.other) || 0);
         const expTotal = tunnel + parking + other;
         const feeInfo = feeMap.get(o.id); const allocFee = allocatedDriverFee(o, feeMap); const total = allocFee + expTotal;
         const photoCount = orderPhotoCount(o);
         return [
           o.id, o.code, o.date, o.store, o.driverId, drv ? drv.name : o.driverId,
           o.qty, allocFee, tunnel, parking, other, expTotal, total, o.status,
-          o.signedBy || "", o.signedAt || "", o.createdAt || "", photoCount, o.surcharge || 0, feeInfo && feeInfo.group.count > 1 ? `同日同舖${feeInfo.group.count}單共${feeInfo.group.qty}件，運費合併計一次$${feeInfo.group.driverFee}` : "", ""
+          o.signedBy || "", o.signedAt || "", o.createdAt || "", photoCount, o.surcharge || 0, feeInfo && feeInfo.group.count > 1 ? `同日同舖${feeInfo.group.count}單共${feeInfo.group.qty}件，運費合併計一次$${feeInfo.group.driverFee}` : "", isNipponOrder(o) ? `NIPPON ICHIBA；其他雜費欄為T/C $${Number(ex.tc)||0}` : ""
         ].map(csvCell).join(",");
       });
       const blob = new Blob(["\uFEFF" + headers.map(csvCell).join(",") + "\n" + rows.join("\n")], { type: "text/csv;charset=utf-8;" });
@@ -2449,7 +2659,7 @@
       fillCustomers();
       const today = hkDateKey();
       const isAdmin = currentUser.role === "admin";
-      const visible = isAdmin ? state.orders : state.orders.filter(o => o.driverId === currentUser.id);
+      const visible = isAdmin ? visibleOrders() : visibleOrders().filter(o => o.driverId === currentUser.id);
       const todayRows = visible.filter(o => o.date === today);
 
       const filterVal = document.getElementById("filterDate")?.value || "";
@@ -2460,10 +2670,7 @@
         : (filterVal ? selectedRows : visible);
 
       const statRows = (currentMode === "today" || filterVal) ? selectedRows : todayRows;
-      const dayExp = statRows.reduce((s, o) => {
-        const ex = o.expenses || {};
-        return s + (Number(ex.tunnel) || 0) + (Number(ex.parking) || 0) + (Number(ex.other) || 0);
-      }, 0);
+      const dayExp = statRows.reduce((s, o) => s + expenseTotal(o), 0);
 
       document.getElementById("statDateLabel").textContent = (currentMode === "today" || filterVal) ? selectedDate : today;
       document.getElementById("stDayCount").textContent = statRows.length;
@@ -2474,9 +2681,9 @@
       const listEl = document.getElementById("orderList");
       listEl.innerHTML = showRows.length
         ? showRows.map(o => {
-            const drv = state.users.find(u => u.id === o.driverId);
+            const drv = visibleUsers().find(u => u.id === o.driverId);
             const ex = o.expenses || {};
-            const expTotal = (Number(ex.tunnel) || 0) + (Number(ex.parking) || 0) + (Number(ex.other) || 0);
+            const expTotal = expenseTotal(o);
             const statusBadge = o.status === "signed"
               ? `<span class="badge ok">已簽收 (${escapeHtml(o.signedBy || "完成")})</span>`
               : `<span class="badge">待簽收</span>`;
@@ -2516,11 +2723,7 @@
     try {
       const cached = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null");
       if (cached && typeof cached === "object") {
-        state.users = Array.isArray(cached.users) && cached.users.length ? cached.users : DEFAULT_USERS.map(u => ({ ...u }));
-        state.orders = Array.isArray(cached.orders) ? cached.orders : [];
-        state.customerPayments = (cached.customerPayments && typeof cached.customerPayments === "object" && !Array.isArray(cached.customerPayments)) ? cached.customerPayments : {};
-        state.deletedOrders = (cached.deletedOrders && typeof cached.deletedOrders === "object" && !Array.isArray(cached.deletedOrders)) ? cached.deletedOrders : {};
-        stripPins(state.users);
+        state = normalizeStateData(cached);
       }
     } catch (e) {}
     fillUsers();
@@ -2856,7 +3059,7 @@
         if (!pendingSync) await pullCloud();
         // pull 後訂單物件可能換咗，重新按 id 對返 tasks
         tasks.forEach(task => {
-          if (task.order) task.order = state.orders.find(o => o.id === task.order.id) || task.order;
+          if (task.order) task.order = visibleOrders().find(o => o.id === task.order.id) || task.order;
           if (task.group) task.group = groupedOrders(odEligibleOrders()).find(g => g.key === task.group.key) || task.group;
         });
         for (const task of tasks) {
