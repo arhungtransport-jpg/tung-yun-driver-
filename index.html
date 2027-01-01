@@ -75,7 +75,7 @@
       <div class="card">
         <div class="topbar">
           <div>
-            <strong style="font-size:1.1rem;color:var(--brand);">東潤物流 司機版</strong>
+            <strong style="font-size:1.1rem;color:var(--brand);">東潤物流 司機版</strong><div class="muted" style="font-weight:700;">雜費分攤版</div>
             <div id="userBadge" class="muted"></div>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -455,7 +455,8 @@
     function kwokDriver(){ return state.users.find(u=>isKwokUser(u)) || {id:"kwok",name:"Kwok",role:"driver",nipponOnly:true}; }
     function expenseTotal(o){ const ex=(o&&o.expenses)||{}; return (Number(ex.tunnel)||0)+(Number(ex.parking)||0)+(isNipponOrder(o)?(Number(ex.tc)||0):(Number(ex.other)||0)); }
     function calcNipponRate(qty){ const n=Math.max(1,Number(qty)||1); return n<=10?150:150+(n-10)*10; }
-    function orderRate(qty,customer,manualFee){ if(manualFee!==undefined&&manualFee!==null&&manualFee!==""&&Number.isFinite(Number(manualFee))) return Math.max(0,Number(manualFee)||0); return isNipponCustomer(customer)?calcNipponRate(qty):calcRate(qty); }
+    function isNipponScatterStore(store){ const d=nipponStoreDef(store); return Boolean(d&&d.kind==="scatter"); }
+    function orderRate(qty,customer,manualFee,store){ if(manualFee!==undefined&&manualFee!==null&&manualFee!==""&&Number.isFinite(Number(manualFee))) return Math.max(0,Number(manualFee)||0); if(isNipponCustomer(customer)&&isNipponScatterStore(store))return 230; return isNipponCustomer(customer)?calcNipponRate(qty):calcRate(qty); }
     function allNipponStores(){ return [...NIPPON_STORES, ...((state.customStores&&state.customStores.nippon)||[])]; }
     function nipponStoreDef(store){ const norm=v=>String(v||"").toLowerCase().replace(/[^a-z0-9]/g,""); const key=norm(store); return allNipponStores().find(x=>norm(x.store)===key) || null; }
     function nipponDnFor(store,date,suffix,useSuffix){
@@ -768,10 +769,11 @@
         const manual = g.orders.find(o=>o.manualFee!==undefined&&o.manualFee!==null&&o.manualFee!=="");
         g.manualFee = manual ? Math.max(0,Number(manual.manualFee)||0) : null;
         g.chargeLabel = manual && manual.chargeLabel ? String(manual.chargeLabel) : "";
-        g.driverFee = g.manualFee!==null ? g.manualFee : (g.isNippon ? calcNipponRate(g.qty) : calcRate(g.qty));
-        g.base = g.manualFee!==null ? g.manualFee : (g.isNippon ? 150 : 220);
-        g.over = g.manualFee!==null ? 0 : Math.max(0, g.qty - 10) * 10;
-        g.customerFee = g.manualFee!==null ? g.manualFee : (g.isNippon ? calcNipponRate(g.qty) : calcCustomerRate(g.qty));
+        g.fixedScatter = g.isNippon && isNipponScatterStore(g.store);
+        g.driverFee = g.manualFee!==null ? g.manualFee : (g.fixedScatter ? 230 : (g.isNippon ? calcNipponRate(g.qty) : calcRate(g.qty)));
+        g.base = g.manualFee!==null ? g.manualFee : (g.fixedScatter ? 230 : (g.isNippon ? 150 : 220));
+        g.over = (g.manualFee!==null || g.fixedScatter) ? 0 : Math.max(0, g.qty - 10) * 10;
+        g.customerFee = g.manualFee!==null ? g.manualFee : (g.fixedScatter ? 230 : (g.isNippon ? calcNipponRate(g.qty) : calcCustomerRate(g.qty)));
         g.surcharge = g.isNippon ? 0 : g.orders.reduce((s, o) => s + (Number(o.surcharge) || 0), 0);
         g.tunnel = g.orders.reduce((s, o) => s + (Number((o.expenses || {}).tunnel) || 0), 0);
         g.parking = g.orders.reduce((s, o) => s + (Number((o.expenses || {}).parking) || 0), 0);
@@ -2117,7 +2119,7 @@ function allParkStores(){ return [...STORES, ...(((state.customStores&&state.cus
         lines.push(csvRow(["Period", "Date", "Shipment to", "DN Number", "DN suffix", "Number of carton(s)", "Number of carton(s) charge", "Delivery fee", "Tunnel", "Car park", "T/C", "Total"]));
         nipponRows.forEach(r=>r.groups.forEach(g=>{
           const range=nipponPeriodRange(ym,r.period); const periodLabel=`${range.startDay}-${range.endDay}`;
-          g.orders.forEach((o,oi)=>{ const dn=splitDn(o.code); lines.push(csvRow([periodLabel,g.date,g.store,dn.main,dn.suffix,Number(o.qty)||0,oi===g.orders.length-1?(g.chargeLabel||g.qty):"",oi===g.orders.length-1?g.customerFee.toFixed(2):"",oi===0?g.tunnel.toFixed(2):"",oi===0?g.parking.toFixed(2):"",oi===0?(g.tc||0).toFixed(2):"",oi===g.orders.length-1?g.total.toFixed(2):""])); });
+          g.orders.forEach((o,oi)=>{ const dn=splitDn(o.code); lines.push(csvRow([periodLabel,g.date,g.store,dn.main,dn.suffix,g.fixedScatter?"":(Number(o.qty)||0),oi===g.orders.length-1?(g.fixedScatter?"":(g.chargeLabel||g.qty)):"",oi===g.orders.length-1?g.customerFee.toFixed(2):"",oi===0?g.tunnel.toFixed(2):"",oi===0?g.parking.toFixed(2):"",oi===0?(g.tc||0).toFixed(2):"",oi===g.orders.length-1?g.total.toFixed(2):""])); });
         }));
       }
       const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
@@ -2311,9 +2313,9 @@ function allParkStores(){ return [...STORES, ...(((state.customStores&&state.cus
             (oi===0?cellStr("B"+row,3,g.store):cellBlank("B"+row,3))+
             cellStr("C"+row,3,dn.main)+
             (dn.suffix?(dnLink?textLink("D"+row,6,dnLink,dn.suffix):cellStr("D"+row,4,dn.suffix)):cellBlank("D"+row,4))+
-            cellNum("E"+row,3,Number(o.qty)||0)+
-            (isLast?(g.chargeLabel?cellStr("F"+row,3,g.chargeLabel):cellNum("F"+row,3,g.qty)):cellBlank("F"+row,3))+
-            (isLast?cellNum("G"+row,5,g.customerFee,g.manualFee!==null?"":`150+MAX(0,F${last}-10)*10`):cellBlank("G"+row,5))+
+            (g.fixedScatter?cellBlank("E"+row,3):cellNum("E"+row,3,Number(o.qty)||0))+
+            (isLast&&!g.fixedScatter?(g.chargeLabel?cellStr("F"+row,3,g.chargeLabel):cellNum("F"+row,3,g.qty)):cellBlank("F"+row,3))+
+            (isLast?cellNum("G"+row,5,g.customerFee,(g.manualFee!==null||g.fixedScatter)?"":`150+MAX(0,F${last}-10)*10`):cellBlank("G"+row,5))+
             moneyCell("H",g.tunnel,false)+moneyCell("I",g.parking,true)+moneyCell("J",g.tc||0,true)+
             (isLast?cellNum("K"+row,5,g.total,`SUM(G${start}:J${last})`):cellBlank("K"+row,5))+
             `</row>`;
