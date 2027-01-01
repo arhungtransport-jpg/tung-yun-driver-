@@ -68,6 +68,7 @@
       <label>密碼</label>
       <input id="loginPassword" type="password" autocomplete="current-password" placeholder="輸入密碼（最少 6 位）" />
       <button onclick="login()">登入</button>
+      <button type="button" class="sec" onclick="forgotPassword()">忘記密碼</button>
     </div>
 
     <!-- 主畫面 -->
@@ -250,7 +251,7 @@
 
         <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
         <h3 style="margin:0 0 6px;">帳戶管理</h3>
-        <div class="muted" style="margin-bottom:6px;">密碼由 Firebase 保管，唔存喺資料庫；司機忘記密碼要喺 Firebase Console 重設。</div>
+        <div class="muted" style="margin-bottom:6px;">密碼由 Firebase 保管，唔存喺資料庫；司機忘記密碼，管理員可喺下面重設。</div>
         <div id="accountManageList"></div>
 
         <div class="row" style="margin-top:12px;">
@@ -863,8 +864,8 @@
     }
 
     // 帳號名 -> 登入電郵（確定性衍生，新增司機唔使改 code）
-    function emailForName(name) {
-      const bytes = new TextEncoder().encode(String(name).trim());
+    function emailForName(name, version) {
+      const bytes = new TextEncoder().encode(String(name).trim() + (version ? "#reset" + version : ""));
       let bin = "";
       bytes.forEach(b => { bin += String.fromCharCode(b); });
       const b64url = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1244,7 +1245,7 @@
       if (!box) return;
       box.innerHTML = visibleUsers().map(u => {
         const delBtn = u.role === "driver" && !(isKwokUser(u) && !u.authUid)
-          ? `<button type="button" class="err sm" onclick="removeDriver('${escapeAttr(u.id)}')">移除</button>`
+          ? `<button type="button" class="sec sm" onclick="resetDriverPassword('${escapeAttr(u.id)}')">重設密碼</button> <button type="button" class="err sm" onclick="removeDriver('${escapeAttr(u.id)}')">移除</button>`
           : "";
         return `
           <div class="account-row">
@@ -1255,6 +1256,32 @@
       }).join("");
     }
 
+
+    function forgotPassword() {
+      alert("忘記密碼請搵管理員：管理員登入後去「帳戶管理」，撳你個名旁邊「重設密碼」，設定新密碼畀你。帳號名唔使改，舊訂單唔會唔見。");
+    }
+    async function resetDriverPassword(id) {
+      if (!currentUser || currentUser.role !== "admin") return;
+      const target = visibleUsers().find(u => u.id === id && u.role === "driver");
+      if (!target) return;
+      const password = prompt(`為「${target.name}」設定新密碼（最少 6 位）`);
+      if (!password) return;
+      if (password.length < 6) { alert("新密碼最少 6 位"); return; }
+      const version = (Number(target.authVersion) || 0) + 1;
+      let uid;
+      try {
+        const d = await authRequest("signUp", { email: emailForName(target.name, version), password, returnSecureToken: true });
+        uid = d.localId;
+      } catch (e) { alert("重設失敗，請檢查網絡再試"); return; }
+      try {
+        const r = await dbFetch(`allowedUsers/${encodeURIComponent(uid)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: target.name, role: "driver" }) });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        if (target.authUid && target.authUid !== uid) await dbFetch(`allowedUsers/${encodeURIComponent(target.authUid)}.json`, { method: "DELETE" });
+      } catch (e) { alert("新密碼已建立，但白名單更新失敗，請再試或檢查網絡"); return; }
+      target.authUid = uid; target.authVersion = version;
+      renderAccountManager(); pushCloud();
+      alert(`已重設「${target.name}」密碼，請私下將新密碼話畀佢知。登入帳號名照舊用「${target.name}」。`);
+    }
     async function addDriver() {
       if (!currentUser || currentUser.role !== "admin") return;
       let name = (document.getElementById("newDriverName")?.value || "").trim(); if(name.toLowerCase()==="kwok") name="Kwok";
@@ -1270,10 +1297,18 @@
         const d = await authRequest("signUp", { email: emailForName(name), password, returnSecureToken: true });
         uid = d.localId;
       } catch (e) {
-        alert(String(e.message || "").includes("EMAIL_EXISTS")
-          ? "呢個帳號名已經有登入帳號，請用唔同名稱，或者喺 Firebase Console 處理舊帳號"
-          : "建立登入帳號失敗，請檢查網絡再試");
-        return;
+        if (String(e.message || "").includes("EMAIL_EXISTS")) {
+          try {
+            const d = await authRequest("signInWithPassword", { email: emailForName(name), password, returnSecureToken: true });
+            uid = d.localId;
+          } catch (e2) {
+            alert("呢個帳號名已經有登入帳號，但你入嘅密碼唔啱。請用返第一次設定 Kwok 時嗰個密碼；唔記得就要喺 Firebase Console 重設。");
+            return;
+          }
+        } else {
+          alert("建立登入帳號失敗，請檢查網絡再試");
+          return;
+        }
       }
       try {
         const r = await dbFetch(`allowedUsers/${encodeURIComponent(uid)}.json`, {
@@ -1285,7 +1320,7 @@
       } catch (e) {
         logMsg(`新增司機 ${name} 白名單寫入失敗，鎖 Rules 前要補返`);
       }
-      if (existingSeed) { existingSeed.authUid = uid; existingSeed.nipponOnly = true; if (state.disabledUsers) delete state.disabledUsers.kwok; } else state.users.push({ id: uid, name, role: "driver", authUid: uid });
+      if (existingSeed) { existingSeed.authUid = uid; existingSeed.nipponOnly = true; if (state.disabledUsers) delete state.disabledUsers.kwok; } else state.users.push({ id: name==="Kwok" ? "kwok" : uid, name, role: "driver", authUid: uid, nipponOnly: name==="Kwok" });
       document.getElementById("newDriverName").value = "";
       document.getElementById("newDriverPassword").value = "";
       fillUsers();
@@ -1395,7 +1430,12 @@
       }
       let d;
       try {
-        d = await authRequest("signInWithPassword", { email: emailForName(name), password, returnSecureToken: true });
+        let lastErr;
+        for (let v = 0; v <= 9 && !d; v++) {
+          try { d = await authRequest("signInWithPassword", { email: emailForName(name, v), password, returnSecureToken: true }); }
+          catch (err) { lastErr = err; }
+        }
+        if (!d) throw lastErr || new Error("LOGIN_FAILED");
       } catch (e) {
         loginFails[name] = (loginFails[name] || 0) + 1;
         if (loginFails[name] >= 5) { loginLockedUntil[name] = Date.now() + 30000; loginFails[name] = 0; }
