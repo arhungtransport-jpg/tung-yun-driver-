@@ -1257,14 +1257,14 @@
 
     async function addDriver() {
       if (!currentUser || currentUser.role !== "admin") return;
-      const name = (document.getElementById("newDriverName")?.value || "").trim();
+      let name = (document.getElementById("newDriverName")?.value || "").trim(); if(name.toLowerCase()==="kwok") name="Kwok";
       const password = document.getElementById("newDriverPassword")?.value || "";
       if (!name || password.length < 6) {
         alert("請輸入司機姓名及最少 6 位初始密碼");
         return;
       }
-      const existingSeed = state.users.find(u => u.name === name && isKwokUser(u) && !u.authUid);
-      if (state.users.some(u => u.name === name) && !existingSeed) { alert("已有同名帳號，請用唔同名稱（匯入靠司機名配對）"); return; }
+      const existingSeed = state.users.find(u => isKwokUser(u) && name==="Kwok");
+      if (state.users.some(u => u.name === name && u.authUid) && !existingSeed) { alert("已有同名帳號，請用唔同名稱（匯入靠司機名配對）"); return; }
       let uid;
       try {
         const d = await authRequest("signUp", { email: emailForName(name), password, returnSecureToken: true });
